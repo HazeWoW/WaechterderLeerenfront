@@ -287,7 +287,7 @@ function uiRefreshTop() {
   let info = bw ? (W.bossKilled ? '✔ Boss besiegt' : `⚠ ${bossTypeOf(G.wave) === 'urtum' ? 'Urtum' : 'Boss'} besiegen, um weiterzukommen`) : (isNight() ? 'Nacht: weniger Gegner' : 'Halte die Front');
   if (G.research.active) { const r = RESEARCH.find(x => x.id === G.research.active.id); info += `  ·  🔬 ${r.n} ${fmtT((G.research.active.end - Date.now()) / 1000)}`; }
   $('wInfo').textContent = info;
-  $('resBar').innerHTML = Object.keys(RES).map(k => `<span style="color:${RES[k].c}">${RES[k].ic} <b>${fmt(G.res[k])}</b></span>`).join('');
+  $('resBar').innerHTML = MAIN_RES.map(k => `<span style="color:${RES[k].c}">${RES[k].ic} <b>${fmt(G.res[k])}</b></span>`).join('');
   $('bAuto').classList.toggle('on', G.auto);
   $('bNext').disabled = G.wave >= G.cleared + 1; $('bPrev').disabled = G.wave <= 1;
   const hp = Math.max(0, W.hp);
@@ -318,7 +318,7 @@ function buildStatic() {
     if (b.dataset.ab === 'auto') { G.opt.autoAbil = !G.opt.autoAbil; uiToast(G.opt.autoAbil ? 'Fähigkeiten automatisch' : 'Fähigkeiten manuell'); }
     else if (!tryAbility(b.dataset.ab, true)) { const a = ABIL.find(x => x.id === b.dataset.ab); if (W.cd[a.id] > 0) uiToast(`${a.n} lädt noch`); else uiToast('Kein Ziel in Reichweite'); }
   };
-  const tabs = [['ausr', 'Ausrüstung', '🛡'], ['tasche', 'Taschen', '🎒'], ['werte', 'Werte', '📜'], ['fert', 'Fertigkeiten', '⚔'], ['forsch', 'Forschung', '🔬'], ['chronik', 'Chronik', '📖'], ['verw', 'Verwaltung', '⚙']];
+  const tabs = [['ausr', 'Ausrüstung', '🛡'], ['tasche', 'Taschen', '🎒'], ['dorf', 'Dorf', '🏘'], ['werte', 'Werte', '📜'], ['fert', 'Fertigkeiten', '⚔'], ['forsch', 'Forschung', '🔬'], ['chronik', 'Chronik', '📖'], ['verw', 'Verwaltung', '⚙']];
   $('tabs').innerHTML = tabs.map(t => `<button class="tab${t[0] === tab ? ' act' : ''}" data-t="${t[0]}"><span class="ti">${t[2]}</span>${t[1]}${t[0] === 'tasche' ? '<span class="bd" style="display:none"></span>' : ''}</button>`).join('');
   $('tabs').onclick = e => { const b = e.target.closest('[data-t]'); if (!b) return; tab = b.dataset.t; document.querySelectorAll('.tab').forEach(x => x.classList.toggle('act', x === b)); renderPanel(true); $('panel').scrollTop = 0; };
   $('bAuto').onclick = () => { G.auto = !G.auto; uiToast(G.auto ? 'Auto-Fortschritt an' : 'Auto-Fortschritt aus – Welle wird wiederholt'); uiRefreshTop(); };
@@ -402,7 +402,9 @@ function showItem(id) {
   } else h += `<button class="gb" data-a="uneq" data-s="${f.where}">Ablegen</button>`;
   const eg = enchantable(it);
   if (eg && G.enchants.some(e => e.grp === eg)) h += `<button class="gb" data-a="enchlist" data-i="${id}">✨ Verzaubern</button>`;
+  if (canSockel(it)) h += `<button class="gb" data-a="sockq" data-i="${id}">${G.dorf.sockQ.includes(id) ? '⏳ Sockel-Auftrag zurückziehen' : '🔨 Sockel schlagen lassen'}</button>`;
   h += '</div>';
+  h += `<div class="mut" style="font-size:11px;margin-top:6px">Vom Schmied geschlagene Sockel: ${it.addSock || 0} / ${cfg('sockelMax')[it.r]}${G.dorf.sockQ.includes(id) ? ' · steht in der Warteschlange der Schmiede' : ''}</div>`;
   if (it.sockets.length || it.hasMeta) h += '<div class="mut" style="font-size:11px;margin-top:6px">Tippe auf einen Sockel, um einen Edelstein einzusetzen oder zu entfernen (der Stein bleibt erhalten).</div>';
   openModal(h);
 }
@@ -448,6 +450,8 @@ function modalClick(e) {
   else if (a === 'unsock') { unsocket(id, b.dataset.x === 'meta' ? 'meta' : +b.dataset.x); eqVer++; showItem(id); renderPanel(true); }
   else if (a === 'enchlist') showEnchPicker(id);
   else if (a === 'doench') { applyEnch(id, +b.dataset.e); eqVer++; showItem(id); renderPanel(true); }
+  else if (a === 'sockq') { toggleSockQ(id); showItem(id); uiToast(G.dorf.sockQ.includes(id) ? 'An die Schmiede übergeben' : 'Auftrag zurückgezogen'); }
+  else if (a === 'dohire') { const nb = anwerben(b.dataset.b); closeModal(); if (nb) uiToast(`${nb.n} zieht ins Dorf`); renderPanel(true); }
   else if (a === 'back') showItem(id);
   else if (a === 'show') showItem(id);
 }
@@ -460,8 +464,9 @@ function itemRow(it, act) {
 function renderPanel(force) {
   const p = $('panel');
   if (!force && tab === 'verw') return;
-  const fn = { ausr: pAusr, tasche: pTasche, werte: pWerte, fert: pFert, forsch: pForsch, chronik: pChronik, verw: pVerw }[tab];
+  const fn = { ausr: pAusr, tasche: pTasche, dorf: pDorf, werte: pWerte, fert: pFert, forsch: pForsch, chronik: pChronik, verw: pVerw }[tab];
   const st = p.scrollTop; p.innerHTML = fn(); p.scrollTop = st;
+  if (tab === 'dorf') dorfLive();
 }
 function pAusr() {
   let h = '', grp = null;
@@ -562,6 +567,77 @@ function pForsch() {
   }
   return h;
 }
+
+function fmtH(h) { h = ((h % 24) + 24) % 24; const m = Math.round(h * 60); return `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; }
+function optSel(b, key, list, label) {
+  return `<select data-dsel="${key}" data-id="${b.id}"><option value="zufall">${label}</option>${list.map(([v, n]) => `<option value="${v}" ${b[key] === v ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
+}
+function bewHtml(b) {
+  const B = BERUFE[b.beruf];
+  let h = `<div class="bew"><div class="row" style="border:0;padding:2px 0"><span class="sp"><b class="ser" style="color:var(--gold)">${b.n}</b> <span class="mut">Stufe ${b.lvl}</span></span>`;
+  h += `<select data-dsel="beruf" data-id="${b.id}">${Object.keys(BERUFE).map(k => `<option value="${k}" ${k === b.beruf ? 'selected' : ''}>${BERUFE[k].n}</option>`).join('')}</select><button class="gb sm red" data-a="fire" data-id="${b.id}">✕</button></div>`;
+  h += `<div class="pb gold"><i id="dx_${b.id}" style="width:${b.xp / bewNeed(b.lvl) * 100}%"></i></div>`;
+  h += `<div class="mut" style="font-size:11px;margin:3px 0" id="ds_${b.id}"></div>`;
+  if (B.tasks.length > 1) h += `<select data-dsel="task" data-id="${b.id}" style="width:100%;margin-bottom:4px">${B.tasks.map(t => `<option value="${t}" ${t === b.task ? 'selected' : ''}>${TASKS[t]}</option>`).join('')}</select>`;
+  else h += `<div style="font-size:12px;margin-bottom:4px">${TASKS[b.task]}</div>`;
+  const o = [];
+  if (b.task === 'ruestung') o.push(optSel(b, 'opt', Object.keys(TYP).map(k => [k, TYP[k].n]), 'Zufälliger Platz'));
+  if (b.task === 'schleifen' || b.task === 'rohstein') o.push(optSel(b, 'opt', Object.keys(GEM_FARBE).map(k => [k, GEM_FARBE[k].n]), 'Beliebige Farbe'));
+  if (b.task === 'rolle') { o.push(optSel(b, 'opt', Object.keys(ENCH_GRP).map(k => [k, ENCH_GRP_N[k]]), 'Zufällige Gruppe')); o.push(optSel(b, 'opt2', Object.keys(ENCH_FAM).map(k => [k, ENCH_FAM[k].n]), 'Zufällige Familie')); }
+  if (b.task === 'sammeln') o.push(optSel(b, 'opt', DORF_RES.map(k => [k, RES[k].ic + ' ' + RES[k].n]), 'Gemischt'));
+  if (o.length) h += `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:4px">${o.join('')}</div>`;
+  if (b.task !== 'sammeln') { const ti = taskInfo(b); if (ti.cost) h += `<div class="cost" style="font-size:11px">Je Auftrag: ${costHtml(ti.cost)} <span class="mut">⏱ ${fmtT(ti.min * 60)} (Grundzeit)</span></div>`; }
+  h += `<div class="pb"><i id="dp_${b.id}" style="width:0"></i></div><div style="font-size:11px;margin-top:2px" id="dt_${b.id}"></div></div>`;
+  return h;
+}
+function pDorf() {
+  const D = G.dorf, pl = dorfPlaetze(), now = Date.now();
+  let h = `<div class="box"><h3>Dorf <small>Bewohner ${D.bew.length} / ${pl}</small></h3>`;
+  const ab = cfg('bewohnerAb'), alle = Math.max(1, cfg('bewohnerAlle'));
+  const next = G.cleared < ab ? ab : ab + (Math.floor((G.cleared - ab) / alle) + 1) * alle;
+  h += `<div class="mut" style="font-size:12px">Nächster Bewohnerplatz nach Welle ${next} (gehalten bis jetzt: ${G.cleared})</div>`;
+  h += `<div class="grid2" style="margin:6px 0">${DORF_RES.map(k => `<span style="color:${RES[k].c}">${RES[k].ic} ${RES[k].n}</span><span class="v">${fmt(G.res[k])}</span>`).join('')}</div>`;
+  const hc = hireKosten();
+  h += D.bew.length < pl ? `<button class="gb on" data-a="hire">Bewohner anwerben</button> <span class="cost" style="font-size:12px">${Object.keys(hc).length ? costHtml(hc) : '<span class="grn">kostenlos</span>'}</span>` : '<div class="mut" style="font-size:12px">Alle Plätze belegt.</div>';
+  h += '</div>';
+  for (const id of Object.keys(GEBAEUDE)) {
+    const g = GEBAEUDE[id], L = D.geb[id], mx = gebMax(id), c = gebKosten(id);
+    h += `<div class="box"><h3>${g.ic} ${g.n} <small>Stufe ${L}${mx !== Infinity ? ' / ' + mx : ''}</small></h3>`;
+    if (id === 'rathaus') h += `<div class="mut" style="font-size:12px">${g.d}<br>Aktuell: −${Math.round((1 - rabatt()) * 100)} % Kosten im Dorf · +${Math.floor(L / Math.max(1, cfg('rathausPlatzAlle')))} Bewohnerplätze</div>`;
+    else h += `<div class="mut" style="font-size:12px">+${(L - 1) * cfg('gebTempo')} % Arbeitstempo für ${{ schmied: 'Schmiede', juwelier: 'Juweliere', verzauberer: 'Verzauberer', sammler: 'Sammler' }[g.beruf]}${id === 'schmiede' ? ', bessere Seltenheit' : id === 'verzauber' ? ', bessere Rollen' : ''}</div>`;
+    h += `<div class="row" style="border:0">${L >= mx ? '<span class="mut" style="font-size:12px">Rathaus zuerst ausbauen</span>' : `<button class="gb sm${canAfford(c) ? ' on' : ''}" data-a="upg" data-g="${id}" ${canAfford(c) ? '' : 'disabled'}>Ausbauen</button><span class="cost sp" style="font-size:12px">${costHtml(c)}</span>`}</div>`;
+    if (id !== 'rathaus') {
+      const bs = D.bew.filter(b => BERUFE[b.beruf].geb === id);
+      h += bs.length ? bs.map(bewHtml).join('') : `<div class="mut" style="font-size:12px">Noch kein ${BERUFE[g.beruf].n}.</div>`;
+      if (id === 'schmiede') {
+        h += `<div style="margin-top:6px"><b class="ser" style="color:var(--gold);font-size:13px">Sockel-Warteschlange</b>`;
+        const q = D.sockQ.map(i => findItem(i)).filter(Boolean);
+        h += q.length ? q.map(f => `<div class="row"><span class="sp" style="color:${rarC(f.it.r)};font-size:12px">${esc(f.it.name)} <span class="mut">(${f.it.addSock || 0}/${cfg('sockelMax')[f.it.r]})</span></span><button class="gb sm" data-a="unq" data-i="${f.it.id}">✕</button></div>`).join('') : '<div class="mut" style="font-size:11px">Leer. Über einen Gegenstand „🔨 Sockel schlagen lassen“ tippen.</div>';
+        h += '</div>';
+      }
+    }
+    h += '</div>';
+  }
+  h += `<div class="mut" style="font-size:11px;padding:0 4px">Bewohner arbeiten ${cfg('arbeitMin')}–${cfg('arbeitMax')} Std. am Tag zwischen ${cfg('arbeitVon')} und ${cfg('arbeitBis')} Uhr. In der Ruhezeit sammeln sie Erholung (+${cfg('erholungProStunde')} % Tempo je Stunde, höchstens +${cfg('erholungMax')} %), die in den ersten ${deD(r1(erholDauer()))} Arbeitsstunden wirkt.</div>`;
+  return h;
+}
+function dorfLive() {
+  const now = Date.now();
+  for (const b of G.dorf.bew) {
+    const st = bewStatus(b, now), ds = $('ds_' + b.id); if (!ds) continue;
+    ds.innerHTML = st.work
+      ? `<span class="grn">● Arbeitet</span> (${fmtH(st.s)}–${fmtH(st.e)})${st.er > 0 ? ` · Erholung <b style="color:var(--gold)">+${Math.round(st.er)} %</b> bis ${fmtH(st.erBis)}` : ''} · Tempo ×${deD(r2(bewSpeed(b) * (1 + st.er / 100)))}`
+      : `<span style="color:#9fb4ff">☾ Ruht</span> · Erholung gesammelt +${Math.round(st.er)} % · Arbeitsbeginn ${fmtH(st.naechster)}`;
+    const dx = $('dx_' + b.id); if (dx) dx.style.width = (b.xp / bewNeed(b.lvl) * 100) + '%';
+    const dp = $('dp_' + b.id), dt = $('dt_' + b.id);
+    if (b.task === 'sammeln') { dp.style.width = (b.acc * 100) + '%'; dt.innerHTML = st.work ? `<span class="mut">ca. ${deD(r1(cfg('sammelRate') * workMult(b, now)))} Rohstoffe pro Stunde</span>` : '<span class="mut">pausiert (Ruhezeit)</span>'; continue; }
+    if (b.job) {
+      dp.style.width = (b.job.done / b.job.need * 100) + '%';
+      const m = workMult(b, now);
+      dt.innerHTML = `<span class="mut">${Math.floor(b.job.done / b.job.need * 100)} % · ${m > 0 ? 'noch ca. ' + fmtT((b.job.need - b.job.done) / m) : 'pausiert (Ruhezeit)'}</span>`;
+    } else { dp.style.width = '0'; dt.innerHTML = b.block ? `<span class="redt">${b.block}</span>` : '<span class="mut">wartet auf Arbeitsbeginn</span>'; }
+  }
+}
 function pChronik() {
   const st = G.stats, kills = Object.values(st.kills).reduce((a, b) => a + b, 0);
   let h = `<div class="box"><h3>Statistik</h3><div class="grid2">`;
@@ -584,6 +660,9 @@ function pVerw() {
   h += `<div class="box"><h3>Seltenheiten</h3><div class="mut" style="font-size:11px;margin-bottom:4px">Gewicht (je höher, desto häufiger) und ab welcher Welle die Seltenheit fallen kann</div>`;
   RAR.forEach((r, i) => { h += `<div class="cfgrow"><span style="color:${r.c}">${r.n}</span><span><input type="number" step="any" style="width:70px" data-arr="gewicht" data-ix="${i}" value="${cfg('gewicht')[i]}"> <input type="number" style="width:56px" data-arr="abWelle" data-ix="${i}" value="${cfg('abWelle')[i]}"></span></div>`; });
   h += '</div>';
+  h += `<div class="box"><h3>Zusätzliche Sockel (Schmied)</h3>`;
+  RAR.forEach((r, i) => { h += `<div class="cfgrow"><span style="color:${r.c}">${r.n}</span><input type="number" style="width:56px" data-arr="sockelMax" data-ix="${i}" value="${cfg('sockelMax')[i]}"></div>`; });
+  h += '</div>';
   h += `<div class="box"><div class="acts" style="margin-top:0"><button class="gb on" data-a="cfgsave">Speichern</button><button class="gb" data-a="cfgreset">Standardwerte</button></div></div>`;
   h += `<div class="box"><h3>Spielstand</h3><div class="acts" style="margin-top:0"><button class="gb" data-a="export">Exportieren</button><button class="gb" data-a="import">Importieren</button><button class="gb red" data-a="wipe">Spiel zurücksetzen</button></div><textarea id="saveTxt" placeholder="Hier erscheint der Export bzw. hier einfügen zum Importieren"></textarea></div>`;
   return h;
@@ -599,12 +678,21 @@ function panelClick(e) {
     G.bag = G.bag.filter(it => { if (it.r <= r && !it.lock && !isUpgradeCached(it)) { const v = salvage(it, true); for (const k in v) got[k] = (got[k] || 0) + v[k]; n++; return false; } return true; });
     uiToast(n ? `${n} Teile zerlegt: ` + Object.entries(got).map(([k, v]) => `${RES[k].ic}${fmt(v)}`).join(' ') : 'Nichts zu zerlegen'); dirty('bag'); renderPanel(true);
   }
+  else if (a === 'hire') {
+    const c = hireKosten();
+    let h = `<h3>Bewohner anwerben</h3><div class="mut" style="font-size:12px;margin-bottom:6px">Kosten: ${Object.keys(c).length ? costHtml(c) : 'kostenlos'}</div>`;
+    for (const k in BERUFE) h += `<div class="itm" data-a="dohire" data-b="${k}"><span class="iic" style="border-color:var(--gold2)">${GEBAEUDE[BERUFE[k].geb].ic}</span><span class="in">${BERUFE[k].n}</span><span class="il">${GEBAEUDE[BERUFE[k].geb].n}</span></div>`;
+    openModal(h);
+  }
+  else if (a === 'upg') { if (gebAusbau(b.dataset.g)) { uiToast(`${GEBAEUDE[b.dataset.g].n} → Stufe ${G.dorf.geb[b.dataset.g]}`); renderPanel(true); } }
+  else if (a === 'fire') { const bw = G.dorf.bew.find(x => x.id === +b.dataset.id); if (bw && confirm(`${bw.n} entlassen? Ein laufender Auftrag wird erstattet.`)) { entlassen(bw.id); renderPanel(true); } }
+  else if (a === 'unq') { toggleSockQ(+b.dataset.i); renderPanel(true); }
   else if (a === 'rstart') { if (startResearch(b.dataset.r)) { uiToast('Forschung gestartet'); renderPanel(true); } }
   else if (a === 'rcancel') { if (confirm('Forschung abbrechen? Du erhältst 50 % der Kosten zurück.')) { cancelResearch(); renderPanel(true); } }
   else if (a === 'kat') { G.opt.openKat[b.dataset.k] = G.opt.openKat[b.dataset.k] === false; renderPanel(true); }
   else if (a === 'cfgsave') {
-    document.querySelectorAll('[data-cfg]').forEach(i => { const v = parseFloat(i.value); if (!isNaN(v)) G.cfg[i.dataset.cfg] = v; });
-    for (const arr of ['gewicht', 'abWelle']) { const v = cfg(arr).slice(); document.querySelectorAll(`[data-arr=${arr}]`).forEach(i => { const x = parseFloat(i.value); if (!isNaN(x)) v[+i.dataset.ix] = x; }); G.cfg[arr] = v; }
+    document.querySelectorAll('[data-cfg]').forEach(i => { const v = parseFloat(i.value), k = i.dataset.cfg; if (isNaN(v)) return; if (v === STANDARD[k]) delete G.cfg[k]; else G.cfg[k] = v; });
+    for (const arr of ['gewicht', 'abWelle', 'sockelMax']) { const v = cfg(arr).slice(); document.querySelectorAll(`[data-arr=${arr}]`).forEach(i => { const x = parseFloat(i.value); if (!isNaN(x)) v[+i.dataset.ix] = x; }); if (JSON.stringify(v) === JSON.stringify(STANDARD[arr])) delete G.cfg[arr]; else G.cfg[arr] = v; }
     calcStats(); save(); uiToast('Gespeichert'); bgDay = null;
   }
   else if (a === 'cfgreset') { if (confirm('Alle Verwaltungswerte auf Standard zurücksetzen?')) { G.cfg = {}; save(); renderPanel(true); uiToast('Standardwerte wiederhergestellt'); } }
@@ -615,7 +703,10 @@ function panelClick(e) {
   }
   else if (a === 'wipe') { if (confirm('Wirklich ALLES zurücksetzen?') && confirm('Ganz sicher? Das kann nicht rückgängig gemacht werden.')) { localStorage.removeItem(SAVE_KEY); G = null; location.reload(); } }
 }
-document.addEventListener('change', e => { if (e.target.id === 'autoS') { G.opt.autoSalv = +e.target.value; uiToast(G.opt.autoSalv < 0 ? 'Auto-Zerlegen aus' : `Auto-Zerlegen bis ${RAR[G.opt.autoSalv].n}`); } });
+document.addEventListener('change', e => {
+  const d = e.target.dataset;
+  if (d.dsel) { const id = +d.id, v = e.target.value; if (d.dsel === 'beruf') setBeruf(id, v); else setTask(id, d.dsel, v); renderPanel(true); return; }
+  if (e.target.id === 'autoS') { G.opt.autoSalv = +e.target.value; uiToast(G.opt.autoSalv < 0 ? 'Auto-Zerlegen aus' : `Auto-Zerlegen bis ${RAR[G.opt.autoSalv].n}`); } });
 
 function showOffline(o) {
   if (!o) return;
@@ -640,7 +731,8 @@ function loop(now) {
   if (now - lastUi > 150) { lastUi = now; uiRefreshTop(); }
   if (now - lastPanel > 1000) {
     lastPanel = now;
-    const need = { ausr: UI_FLAGS.equip, tasche: UI_FLAGS.bag, werte: UI_FLAGS.stats || true, fert: true, forsch: true, chronik: UI_FLAGS.log, verw: false }[tab];
+    if (tab === 'dorf') dorfLive();
+    const need = { ausr: UI_FLAGS.equip, tasche: UI_FLAGS.bag, dorf: UI_FLAGS.dorf, werte: UI_FLAGS.stats || true, fert: true, forsch: true, chronik: UI_FLAGS.log, verw: false }[tab];
     if (UI_FLAGS.equip || UI_FLAGS.stats) eqVer++;
     if (need && $('modal').classList.contains('hidden')) { renderPanel(); for (const k in UI_FLAGS) UI_FLAGS[k] = false; }
   }

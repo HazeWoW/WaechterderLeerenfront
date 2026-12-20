@@ -24,13 +24,30 @@ const STANDARD = {
   offlineMaxStunden: 12,
   offlineEffizienz: 0.75,
   taschenPlaetze: 80,
-  dropNormal: 0.04, dropSchwer: 0.07, dropFliegend: 0.06,
-  anzChampion: 1, anzHeld: 2, anzBoss: 3, anzUrtum: 5, anzTitan: 6,
+  dropNormal: 0.015, dropSchwer: 0.03, dropFliegend: 0.025,
+  anzChampion: 1, anzHeld: 1, anzBoss: 2, anzUrtum: 3, anzTitan: 4,
   steinChampion: 0.2, steinHeld: 0.35, steinBoss: 0.5, steinUrtum: 0.8, steinTitan: 1,
   setChance: 0.12,
   gewicht: [400, 300, 180, 80, 30, 10, 4, 1.5, 0.5, 0.15],
   abWelle: [1, 1, 1, 5, 10, 20, 30, 40, 50, 60],
+  // Dorf
+  bewohnerAb: 5,           // erster Bewohnerplatz ab Welle
+  bewohnerAlle: 5,         // danach alle X Wellen ein Platz
+  rathausPlatzAlle: 5,     // alle X Rathausstufen +1 Platz
+  rathausRabatt: 2,        // % günstigere Ausbauten je Rathausstufe
+  arbeitMin: 10, arbeitMax: 16,   // Arbeitsstunden pro Tag
+  arbeitVon: 6, arbeitBis: 22,    // Arbeitsfenster (Uhr)
+  erholungProStunde: 2,    // % Arbeitstempo je Ruhestunde
+  erholungMax: 20,         // % höchstens
+  erholungDauer: 4,        // Stunden, die der Bonus wirkt
+  bewTempo: 3,             // % Arbeitstempo je Bewohnerstufe
+  gebTempo: 5,             // % Arbeitstempo je Gebäudestufe
+  sammelRate: 12,          // Rohstoffe pro Arbeitsstunde (Sammler)
+  zeitRuestung: 20, zeitSockel: 30, zeitSchleifen: 10, zeitRohstein: 30, zeitRolle: 30, // Minuten
+  sockelMax: [1, 1, 1, 2, 2, 3, 3, 4, 4, 4], // zusätzliche Sockel je Seltenheit
 };
+// Alte Standardwerte (für die Umstellung gespeicherter Verwaltungswerte)
+const ALT_STANDARD = { dropNormal: [0.04], dropSchwer: [0.07], dropFliegend: [0.06], anzHeld: [2], anzBoss: [3], anzUrtum: [5], anzTitan: [6] };
 
 // Beschriftungen für die Verwaltung
 const CFG_INFO = [
@@ -53,6 +70,14 @@ const CFG_INFO = [
     ['steinChampion', 'Stein/Rolle-Chance Champion'], ['steinHeld', 'Stein/Rolle-Chance Held'], ['steinBoss', 'Stein/Rolle-Chance Boss'],
     ['steinUrtum', 'Stein/Rolle-Chance Urtum'], ['steinTitan', 'Stein/Rolle-Chance Titan'], ['setChance', 'Set-Chance (ab Episch)'],
     ['taschenPlaetze', 'Taschenplätze (Grundwert)'],
+  ]],
+  ['Dorf', [
+    ['bewohnerAb', 'Erster Bewohnerplatz ab Welle'], ['bewohnerAlle', 'Danach alle X Wellen ein Platz'], ['rathausPlatzAlle', 'Alle X Rathausstufen +1 Platz'],
+    ['rathausRabatt', 'Rabatt je Rathausstufe (%)'], ['arbeitMin', 'Arbeitsstunden min.'], ['arbeitMax', 'Arbeitsstunden max.'],
+    ['arbeitVon', 'Arbeitsfenster ab (Uhr)'], ['arbeitBis', 'Arbeitsfenster bis (Uhr)'], ['erholungProStunde', 'Erholung je Ruhestunde (%)'],
+    ['erholungMax', 'Erholung höchstens (%)'], ['erholungDauer', 'Erholung wirkt (Stunden)'], ['bewTempo', 'Tempo je Bewohnerstufe (%)'],
+    ['gebTempo', 'Tempo je Gebäudestufe (%)'], ['sammelRate', 'Sammler: Rohstoffe je Stunde'], ['zeitRuestung', 'Ausrüstung fertigen (Min.)'],
+    ['zeitSockel', 'Sockel schlagen (Min.)'], ['zeitSchleifen', 'Edelsteine veredeln (Min.)'], ['zeitRohstein', 'Edelstein schleifen (Min.)'], ['zeitRolle', 'Verzauberungsrolle (Min.)'],
   ]],
   ['Offline', [
     ['offlineMaxStunden', 'Offline max. Stunden'], ['offlineEffizienz', 'Offline-Effizienz (0–1)'],
@@ -220,7 +245,31 @@ const ENCH_WERT = { dmgAll: 2, crit: 1, haste: 1.2, sta: 8, hpPct: 2, agi: 6, do
 const RES = {
   splitter: { n: 'Leerensplitter', ic: '◆', c: '#b48cff' }, essenz: { n: 'Schattenessenz', ic: '✦', c: '#7f6bff' },
   sonne: { n: 'Sonnenfragment', ic: '☀', c: '#ffd36b' }, urkern: { n: 'Urkern', ic: '⬢', c: '#2ee6d6' },
+  holz: { n: 'Holz', ic: '🪵', c: '#c9965a' }, stein: { n: 'Stein', ic: '🪨', c: '#a9a3b8' }, erz: { n: 'Erz', ic: '⚒', c: '#d08a5a' },
+  kristall: { n: 'Kristallstaub', ic: '❖', c: '#7fd4ff' }, arkan: { n: 'Arkanstaub', ic: '✧', c: '#e48cff' },
 };
+const MAIN_RES = ['splitter', 'essenz', 'sonne', 'urkern'];
+const DORF_RES = ['holz', 'stein', 'erz', 'kristall', 'arkan'];
+
+// Dorf
+const GEBAEUDE = {
+  rathaus: { n: 'Rathaus', ic: '🏛', d: 'Begrenzt die Stufe aller anderen Gebäude. Je Stufe günstigere Ausbauten, alle paar Stufen ein zusätzlicher Bewohnerplatz.', k: { holz: [80, 1.6], stein: [100, 1.6], splitter: [150, 1.55] } },
+  schmiede: { n: 'Schmiede', ic: '⚒', beruf: 'schmied', k: { holz: [40, 1.55], stein: [50, 1.55], erz: [20, 1.5], splitter: [60, 1.5] } },
+  juwelier: { n: 'Juweliersstube', ic: '💎', beruf: 'juwelier', k: { holz: [50, 1.55], stein: [40, 1.55], kristall: [20, 1.5], splitter: [60, 1.5] } },
+  verzauber: { n: 'Verzauberungsturm', ic: '✨', beruf: 'verzauberer', k: { holz: [40, 1.55], stein: [60, 1.55], arkan: [20, 1.5], splitter: [60, 1.5] } },
+  sammler: { n: 'Sammlerhütte', ic: '🪓', beruf: 'sammler', k: { holz: [30, 1.5], stein: [30, 1.5], splitter: [40, 1.5] } },
+};
+const BERUFE = {
+  schmied: { n: 'Schmied', geb: 'schmiede', tasks: ['ruestung', 'sockel'] },
+  juwelier: { n: 'Juwelier', geb: 'juwelier', tasks: ['schleifen', 'rohstein'] },
+  verzauberer: { n: 'Verzauberer', geb: 'verzauber', tasks: ['rolle'] },
+  sammler: { n: 'Sammler', geb: 'sammler', tasks: ['sammeln'] },
+};
+const TASKS = {
+  ruestung: 'Ausrüstung fertigen', sockel: 'Sockel schlagen (Warteschlange)', schleifen: 'Edelsteine veredeln (3 gleiche → 1 höhere Stufe)',
+  rohstein: 'Neuen Edelstein schleifen', rolle: 'Verzauberungsrolle herstellen', sammeln: 'Rohstoffe sammeln',
+};
+const BEW_NAMEN = ['Aelric', 'Bryna', 'Caelan', 'Dorwyn', 'Elisande', 'Faerith', 'Galen', 'Halvar', 'Ilyra', 'Joren', 'Kaela', 'Lorien', 'Maelis', 'Neris', 'Orren', 'Perrin', 'Quillan', 'Rhosyn', 'Saelith', 'Tavon', 'Ulric', 'Velith', 'Wenna', 'Yorick', 'Zarael', 'Ithrin', 'Merel', 'Sorin', 'Talia', 'Brann'];
 
 // Gegnerarten
 const ET = {
@@ -294,5 +343,9 @@ const RESEARCH = [
   { id: 'taschen', kat: 'Beute', n: 'Größere Taschen', d: '+5 Taschenplätze', max: 20, eff: { bag: 5 }, c: { splitter: [80, 1.5, 0], essenz: [6, 1.45, 2] }, z: [120, 1.32] },
   { id: 'elite', kat: 'Front', n: 'Champion-Jäger', d: '+4 % Schaden gegen Champions & Helden', max: 20, eff: { vsChamp: 4 }, c: { splitter: [80, 1.45, 0], sonne: [1, 1.38, 0] }, z: [120, 1.3] },
   { id: 'bossjaeger', kat: 'Front', n: 'Fürstenjäger', d: '+4 % Schaden gegen Bosse & Urtümer', max: 20, eff: { vsBoss: 4 }, c: { splitter: [120, 1.45, 0], sonne: [2, 1.38, 0], urkern: [1, 1.35, 6] }, z: [150, 1.3] },
+  { id: 'erholStark', kat: 'Dorf', n: 'Erholsamer Schlaf', d: '+10 % stärkere Erholung (je Stunde und höchstens)', max: 20, eff: { erholStark: 10 }, c: { holz: [40, 1.45, 0], splitter: [60, 1.45, 0], essenz: [4, 1.4, 3] }, z: [120, 1.3] },
+  { id: 'erholLang', kat: 'Dorf', n: 'Lange Nachwirkung', d: '+0,5 Stunden Erholungsdauer', max: 12, eff: { erholLang: 0.5 }, c: { stein: [40, 1.45, 0], splitter: [80, 1.45, 0], essenz: [5, 1.4, 2] }, z: [150, 1.32] },
+  { id: 'arbeit', kat: 'Dorf', n: 'Fleißige Hände', d: '+3 % Arbeitstempo im Dorf', max: 25, eff: { dorfTempo: 3 }, c: { holz: [30, 1.45, 0], stein: [30, 1.45, 0], splitter: [50, 1.45, 0] }, z: [90, 1.28] },
+  { id: 'dorfEp', kat: 'Dorf', n: 'Meister und Lehrling', d: '+5 % Bewohner-EP', max: 20, eff: { dorfEp: 5 }, c: { holz: [30, 1.45, 0], splitter: [50, 1.45, 0], essenz: [3, 1.4, 4] }, z: [90, 1.28] },
   { id: 'titanjaeger', kat: 'Front', n: 'Titanenjäger', d: '+6 % Schaden gegen Titanen', max: 20, eff: { vsTitan: 6 }, c: { splitter: [150, 1.45, 0], essenz: [10, 1.4, 0], urkern: [1, 1.35, 3] }, z: [180, 1.3] },
 ];

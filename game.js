@@ -1,14 +1,14 @@
 // =====================================================================
 //  Wächter der Leerenfront – Spiellogik
 // =====================================================================
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const SAVE_KEY = 'wdl_save_v1';
 const FW = 400, FH = 240, HERO_X = 40, HERO_Y = 182;
 
 let G = null;   // Spielstand (wird gespeichert)
 let W = null;   // Kampfwelt (flüchtig)
 let S = null;   // berechnete Werte
-const UI_FLAGS = { bag: true, equip: true, stats: true, skills: true, research: true, log: true };
+const UI_FLAGS = { bag: true, equip: true, stats: true, skills: true, research: true, log: true, dorf: true };
 
 // ---------- Hilfen ----------
 const rand = Math.random;
@@ -36,11 +36,12 @@ function newState() {
     v: VERSION, created: Date.now(), lastTime: Date.now(),
     hero: { lvl: 1, xp: 0 }, wave: 1, cleared: 0, maxWave: 1, auto: true, waveTime: 0,
     skills: {}, equip: {}, bag: [], gems: [], enchants: [],
-    res: { splitter: 0, essenz: 0, sonne: 0, urkern: 0 },
+    res: { splitter: 0, essenz: 0, sonne: 0, urkern: 0, holz: 0, stein: 0, erz: 0, kristall: 0, arkan: 0 },
     research: { lv: {}, active: null },
     stats: { kills: {}, deaths: 0, titans: 0, titansSurvived: 0, bosses: 0, items: {}, playtime: 0, bestWave: 1 },
     cfg: {}, opt: { autoAbil: true, autoSalv: -1, openKat: {} },
     nextId: 1, log: [], rates: { xp: 0, items: 0, res: {}, skill: {} },
+    dorf: newDorf(),
   };
 }
 function save() {
@@ -59,6 +60,11 @@ function load() {
       G.opt = Object.assign(newState().opt, d.opt || {});
       G.rates = Object.assign(newState().rates, d.rates || {});
       G.res = Object.assign(newState().res, d.res || {});
+      G.dorf = Object.assign(newDorf(), d.dorf || {});
+      G.dorf.geb = Object.assign(newDorf().geb, (d.dorf || {}).geb || {});
+      // Umstellung: alte Standardwerte aus gespeicherter Verwaltung entfernen
+      for (const k in G.cfg) { if (ALT_STANDARD[k] && ALT_STANDARD[k].includes(G.cfg[k])) delete G.cfg[k]; else if (JSON.stringify(G.cfg[k]) === JSON.stringify(STANDARD[k])) delete G.cfg[k]; }
+      if (G.v !== VERSION) { addLog(`Aktualisiert auf Version ${VERSION}`, 'sys'); G.v = VERSION; }
       return true;
     } catch (e) { }
   }
@@ -108,7 +114,7 @@ function checkResearch() {
     G.research.lv[a.id] = (G.research.lv[a.id] || 0) + 1;
     const r = RESEARCH.find(x => x.id === a.id);
     addLog(`Forschung abgeschlossen: ${r.n} Stufe ${G.research.lv[a.id]}`, 'res');
-    G.research.active = null; calcStats(); dirty('research', 'stats');
+    G.research.active = null; calcStats(); dirty('research', 'stats', 'dorf');
     if (typeof uiToast === 'function') uiToast(`🔬 ${r.n} → Stufe ${G.research.lv[a.id]}`);
   }
 }
@@ -339,6 +345,7 @@ function salvageValue(it) {
   if (r >= 3) v.essenz = Math.round((r - 2) * (1 + it.ilvl / 20) * m);
   if (r >= 5) v.sonne = Math.round((r - 4) * m);
   if (r >= 7) v.urkern = Math.round((r - 6) * m);
+  if (r >= 1) v.arkan = Math.round(r * (1 + it.ilvl / 30) * m);
   return v;
 }
 function salvage(it, silent) {
@@ -349,10 +356,9 @@ function salvage(it, silent) {
   if (!silent) dirty('bag');
   return v;
 }
-function addToBag(it) {
-  G.stats.items[it.r] = (G.stats.items[it.r] || 0) + 1;
-  if (W && W.acc) W.acc.items++;
-  if (it.r <= G.opt.autoSalv && !it.set) { salvage(it, true); return; }
+function addToBag(it, crafted) {
+  if (!crafted) { G.stats.items[it.r] = (G.stats.items[it.r] || 0) + 1; if (W && W.acc) W.acc.items++; }
+  if (!crafted && it.r <= G.opt.autoSalv && !it.set) { salvage(it, true); return; }
   if (G.bag.length >= bagLimit()) { salvage(it, true); if (!W || !W.fullWarn) { addLog('Taschen voll – neue Beute wird automatisch zerlegt.', 'warn'); if (W) W.fullWarn = 1; } return; }
   G.bag.push(it); dirty('bag');
   if (it.r >= 4) addLog(`Beute: <span style="color:${RAR[it.r].c}">[${it.name}]</span>`, 'loot');
@@ -452,9 +458,11 @@ function spawnEnemy(type) {
 }
 function enemyStopX(e) { return HERO_X + 20 + e.r * 0.7; }
 
+let dorfT = 0;
 function tick(dt) {
   G.stats.playtime += dt;
   checkResearch();
+  dorfT += dt; if (dorfT >= 1) { dorfT = 0; dorfUpdate(Date.now()); }
   updateFx(dt);
   if (W.banner) { W.banner.life -= dt; if (W.banner.life <= 0) W.banner = null; }
   if (W.dead > 0) { W.dead -= dt; if (W.dead <= 0) { W.hp = S.maxHp; } return; }
@@ -617,6 +625,12 @@ function killEnemy(e) {
   addHeroXp(xp); W.acc.xp += xp;
   const rm = 1 + S.resPct / 100, gain = { splitter: rand() < 0.5 ? Math.round((1 + Math.floor(w / 8)) * rm) : 0 };
   for (const k in ET_RES[e.type]) gain[k] = Math.round(ET_RES[e.type][k] * (1 + Math.floor(w / 20)) * rm);
+  const dm = 1 + Math.floor(w / 10);
+  if (rand() < 0.08) gain[rand() < 0.5 ? 'holz' : 'stein'] = Math.round(dm * rm);
+  if (e.type === 'schwer' && rand() < 0.15) gain.erz = Math.round(dm * rm);
+  if (e.type === 'fliegend' && rand() < 0.12) gain.kristall = Math.round(dm * rm);
+  const el = { champion: 2, held: 3, boss: 5, urtum: 8, titan: 12 }[e.type];
+  if (el) for (const k of DORF_RES) gain[k] = (gain[k] || 0) + Math.round(el * dm * rm);
   for (const k in gain) { G.res[k] += gain[k]; W.acc.res[k] = (W.acc.res[k] || 0) + gain[k]; }
   fx('death', e.x, e.y, { c: e.type === 'normal' ? '#9b5cff' : '#c06bff', r: e.r, dur: 0.5 });
   dropLoot(e);
@@ -751,6 +765,215 @@ function applyOffline(sec) {
   return sum;
 }
 
+
+// =====================================================================
+//  Dorf
+// =====================================================================
+function newDorf() { return { bew: [], geb: { rathaus: 1, schmiede: 1, juwelier: 1, verzauber: 1, sammler: 1 }, sockQ: [], last: 0, nid: 1 }; }
+function dorfPlaetze() {
+  const ab = cfg('bewohnerAb'), alle = Math.max(1, cfg('bewohnerAlle'));
+  const ausWellen = G.cleared >= ab ? 1 + Math.floor((G.cleared - ab) / alle) : 0;
+  return ausWellen + Math.floor(G.dorf.geb.rathaus / Math.max(1, cfg('rathausPlatzAlle')));
+}
+function rabatt() { return Math.max(0.5, 1 - G.dorf.geb.rathaus * cfg('rathausRabatt') / 100); }
+function gebKosten(id) {
+  const L = G.dorf.geb[id], c = {}, k = GEBAEUDE[id].k, m = rabatt();
+  for (const r in k) c[r] = Math.round(k[r][0] * Math.pow(k[r][1], L - 1) * m);
+  return c;
+}
+function gebMax(id) { return id === 'rathaus' ? Infinity : G.dorf.geb.rathaus; }
+function gebAusbau(id) {
+  if (G.dorf.geb[id] >= gebMax(id)) return false;
+  const c = gebKosten(id); if (!canAfford(c)) return false;
+  for (const k in c) G.res[k] -= c[k];
+  G.dorf.geb[id]++; addLog(`${GEBAEUDE[id].n} ausgebaut auf Stufe ${G.dorf.geb[id]}`, 'res'); dirty('dorf'); return true;
+}
+function hireKosten() {
+  const n = G.dorf.bew.length; if (n === 0) return {};
+  const c = { splitter: Math.round(100 * Math.pow(1.8, n - 1)), holz: Math.round(30 * Math.pow(1.6, n - 1)), stein: Math.round(30 * Math.pow(1.6, n - 1)) };
+  for (const k in c) c[k] = Math.round(c[k] * rabatt());
+  return c;
+}
+function anwerben(beruf) {
+  if (G.dorf.bew.length >= dorfPlaetze()) return false;
+  const c = hireKosten(); if (!canAfford(c)) return false;
+  for (const k in c) G.res[k] -= c[k];
+  const used = new Set(G.dorf.bew.map(b => b.n));
+  const name = BEW_NAMEN.find(n => !used.has(n) && rand() < 0.3) || BEW_NAMEN.find(n => !used.has(n)) || pick(BEW_NAMEN);
+  const b = { id: G.dorf.nid++, n: name, beruf, lvl: 0, xp: 0, seed: Math.floor(rand() * 1e9), task: BERUFE[beruf].tasks[0], opt: 'zufall', opt2: 'zufall', job: null, acc: 0, block: '' };
+  G.dorf.bew.push(b); addLog(`${name} zieht ins Dorf (${BERUFE[beruf].n})`, 'res'); dirty('dorf'); return b;
+}
+function entlassen(id) {
+  const i = G.dorf.bew.findIndex(b => b.id === id); if (i < 0) return;
+  const b = G.dorf.bew[i]; jobRefund(b);
+  G.dorf.bew.splice(i, 1); addLog(`${b.n} hat das Dorf verlassen`, 'warn'); dirty('dorf');
+}
+function setBeruf(id, beruf) {
+  const b = G.dorf.bew.find(x => x.id === id); if (!b || b.beruf === beruf) return;
+  jobRefund(b); b.beruf = beruf; b.task = BERUFE[beruf].tasks[0]; b.opt = 'zufall'; b.opt2 = 'zufall'; b.acc = 0; dirty('dorf');
+}
+function setTask(id, k, v) {
+  const b = G.dorf.bew.find(x => x.id === id); if (!b) return;
+  if (k === 'task' && b.task !== v) { jobRefund(b); b.task = v; b.opt = 'zufall'; b.opt2 = 'zufall'; }
+  else if (k === 'opt' || k === 'opt2') { if (b.job) jobRefund(b); b[k] = v; }
+  dirty('dorf');
+}
+function jobRefund(b) {
+  if (!b.job) return;
+  for (const k in b.job.cost || {}) G.res[k] += b.job.cost[k];
+  if (b.job.gems) G.gems.push(...b.job.gems);
+  b.job = null;
+}
+function bewNeed(l) { return Math.round(60 * Math.pow(1.2, l)); } // Arbeitsminuten
+function bewSpeed(b) {
+  const geb = BERUFE[b.beruf].geb;
+  return (1 + b.lvl * cfg('bewTempo') / 100) * (1 + (G.dorf.geb[geb] - 1) * cfg('gebTempo') / 100) * (1 + (S.dorfTempo || 0) / 100);
+}
+// Tagesplan (fest je Bewohner und Tag)
+function dayKey(ms) { const d = new Date(ms); return d.getFullYear() * 1000 + d.getMonth() * 40 + d.getDate(); }
+function sched(b, key) {
+  const R = (() => { let s = (b.seed ^ (key * 2654435761)) | 0; return () => { s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; })();
+  const von = cfg('arbeitVon'), bis = cfg('arbeitBis'), fenster = Math.max(1, bis - von);
+  const len = Math.min(fenster, cfg('arbeitMin') + R() * Math.max(0, cfg('arbeitMax') - cfg('arbeitMin')));
+  const s = von + R() * (fenster - len);
+  return { s, e: s + len };
+}
+function hourOf(ms) { const d = new Date(ms); return d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600; }
+function erholung(b, ms) {
+  const t = sched(b, dayKey(ms)), p = sched(b, dayKey(ms - 864e5));
+  const rest = t.s + 24 - p.e, m = 1 + (S.erholStark || 0) / 100;
+  return Math.min(cfg('erholungMax') * m, rest * cfg('erholungProStunde') * m);
+}
+function erholDauer() { return cfg('erholungDauer') + (S.erholLang || 0); }
+function bewStatus(b, ms) {
+  const h = hourOf(ms), t = sched(b, dayKey(ms));
+  if (h >= t.s && h < t.e) {
+    const er = h - t.s < erholDauer() ? erholung(b, ms) : 0;
+    return { work: true, er, erBis: t.s + erholDauer(), s: t.s, e: t.e };
+  }
+  // ruht: bisher gesammelte Erholung
+  const m = 1 + (S.erholStark || 0) / 100;
+  const restH = h >= t.e ? h - t.e : h + 24 - sched(b, dayKey(ms - 864e5)).e;
+  return { work: false, er: Math.min(cfg('erholungMax') * m, restH * cfg('erholungProStunde') * m), s: t.s, e: t.e, naechster: h < t.s ? t.s : sched(b, dayKey(ms + 864e5)).s };
+}
+function workMult(b, ms) { const st = bewStatus(b, ms); return st.work ? bewSpeed(b) * (1 + st.er / 100) : 0; }
+
+function taskInfo(b) {
+  const tier = Math.floor(G.maxWave / 12) + Math.floor(b.lvl / 10);
+  const geb = G.dorf.geb[BERUFE[b.beruf].geb];
+  switch (b.task) {
+    case 'ruestung': { const il = G.maxWave; return { min: cfg('zeitRuestung'), cost: { erz: 8 + Math.round(il * 0.8), holz: 5 + Math.round(il * 0.3), splitter: 20 + il * 3 } }; }
+    case 'sockel': {
+      const it = sockTarget(); if (!it) return { none: 'Keine Gegenstände in der Warteschlange' };
+      const n = it.it.addSock || 0;
+      return { min: cfg('zeitSockel') * Math.pow(2, n), cost: { erz: Math.round(30 * Math.pow(3, n)), kristall: Math.round(5 * Math.pow(3, n)), splitter: Math.round(100 * Math.pow(3, n)) }, it };
+    }
+    case 'schleifen': {
+      const tri = findTriple(b.opt); if (!tri) return { none: 'Keine 3 gleichen Edelsteine vorhanden' };
+      return { min: cfg('zeitSchleifen') * (tri.t + 1), cost: { kristall: 5 * (tri.t + 1) }, tri };
+    }
+    case 'rohstein': return { min: cfg('zeitRohstein'), cost: { kristall: 20 + 5 * clamp(tier, 0, 3) }, tier: clamp(tier, 0, 3) };
+    case 'rolle': return { min: cfg('zeitRolle'), cost: { arkan: 15 + 5 * clamp(tier, 0, 5), essenz: 3 }, tier: clamp(tier + Math.floor((geb - 1) / 5), 0, 5) };
+  }
+  return {};
+}
+function sockTarget() {
+  const Q = G.dorf.sockQ;
+  while (Q.length) {
+    const f = findItem(Q[0]);
+    if (f && (f.it.addSock || 0) < cfg('sockelMax')[f.it.r]) return f;
+    Q.shift();
+  }
+  return null;
+}
+function findTriple(col) {
+  const m = {};
+  for (const g of G.gems) if (!g.meta && g.t < 5 && (col === 'zufall' || g.c === col)) { const k = g.c + '|' + g.t; (m[k] = m[k] || []).push(g); }
+  let best = null;
+  for (const k in m) if (m[k].length >= 3) { const t = m[k][0].t; if (!best || t < best.t) best = { t, c: m[k][0].c, gems: m[k].slice(0, 3) }; }
+  return best;
+}
+function canSockel(it) { return (it.addSock || 0) < cfg('sockelMax')[it.r]; }
+function toggleSockQ(id) {
+  const i = G.dorf.sockQ.indexOf(id);
+  if (i >= 0) G.dorf.sockQ.splice(i, 1); else G.dorf.sockQ.push(id);
+  dirty('dorf');
+}
+function startJob(b) {
+  const ti = taskInfo(b);
+  if (ti.none) { b.block = ti.none; return false; }
+  if (!canAfford(ti.cost)) { b.block = 'Fehlt: ' + Object.entries(ti.cost).filter(([k, v]) => G.res[k] < v).map(([k, v]) => `${RES[k].n} ${Math.floor(G.res[k])}/${v}`).join(', '); return false; }
+  for (const k in ti.cost) G.res[k] -= ti.cost[k];
+  b.job = { need: ti.min * 60, done: 0, cost: ti.cost };
+  if (ti.tri) { for (const g of ti.tri.gems) G.gems.splice(G.gems.indexOf(g), 1); b.job.gems = ti.tri.gems; b.job.tri = { c: ti.tri.c, t: ti.tri.t }; }
+  if (ti.it) b.job.item = ti.it.it.id;
+  if (ti.tier !== undefined) b.job.tier = ti.tier;
+  b.block = ''; return true;
+}
+function finishJob(b) {
+  const j = b.job, geb = G.dorf.geb[BERUFE[b.beruf].geb];
+  b.job = null;
+  switch (b.task) {
+    case 'ruestung': {
+      const types = Object.keys(TYP), typ = b.opt !== 'zufall' && TYP[b.opt] ? b.opt : pick(types);
+      const r = rollRarity(G.maxWave, 0.15 + b.lvl * 0.02 + (geb - 1) * 0.03, 1);
+      const it = makeItem(typ, G.maxWave, r); addToBag(it, true);
+      addLog(`${b.n} hat geschmiedet: <span style="color:${RAR[r].c}">[${it.name}]</span>`, 'loot'); break;
+    }
+    case 'sockel': {
+      const f = findItem(j.item);
+      if (f && canSockel(f.it)) { f.it.sockets.push(null); f.it.addSock = (f.it.addSock || 0) + 1; addLog(`${b.n} hat einen Sockel in <span style="color:${RAR[f.it.r].c}">[${f.it.name}]</span> geschlagen`, 'res'); }
+      else for (const k in j.cost) G.res[k] += j.cost[k];
+      const qi = G.dorf.sockQ.indexOf(j.item); if (qi >= 0) G.dorf.sockQ.splice(qi, 1);
+      calcStats(); break;
+    }
+    case 'schleifen': { const g = makeGem(j.tri.t + 1, j.tri.c); G.gems.push(g); addLog(`${b.n} hat veredelt: <span style="color:${GEM_FARBE[g.c].c}">${gemName(g)}</span>`, 'loot'); break; }
+    case 'rohstein': { const g = makeGem(j.tier, b.opt !== 'zufall' && GEM_FARBE[b.opt] ? b.opt : undefined); G.gems.push(g); break; }
+    case 'rolle': {
+      let e = makeEnch(j.tier);
+      if (b.opt !== 'zufall' && ENCH_GRP[b.opt]) { e.grp = b.opt; e.stat = pick(ENCH_STAT[b.opt]); const v = ENCH_WERT[e.stat] * (1 + e.t * 0.6) * (['sta', 'agi', 'int', 'str'].includes(e.stat) ? (1 + G.wave * 0.08) : 1); e.val = STAT[e.stat].pct ? r1(v) : Math.round(v); }
+      if (b.opt2 !== 'zufall' && ENCH_FAM[b.opt2]) e.fam = b.opt2;
+      G.enchants.push(e); break;
+    }
+  }
+  dirty('bag', 'dorf');
+}
+function bewXp(b, min) {
+  b.xp += min * (1 + (S.dorfEp || 0) / 100);
+  let up = false;
+  while (b.xp >= bewNeed(b.lvl)) { b.xp -= bewNeed(b.lvl); b.lvl++; up = true; }
+  if (up) { addLog(`${b.n} (${BERUFE[b.beruf].n}) erreicht Stufe ${b.lvl}`, 'skill'); dirty('dorf'); }
+}
+function dorfUpdate(now) {
+  const D = G.dorf;
+  if (!D.last) { D.last = now; return; }
+  let t = Math.max(D.last, now - 72 * 3600e3);
+  while (t < now) {
+    const step = Math.min(60000, now - t), mid = t + step / 2, sec = step / 1000;
+    for (const b of D.bew) {
+      const m = workMult(b, mid); if (m <= 0) continue;
+      bewXp(b, sec / 60);
+      if (b.task === 'sammeln') {
+        b.acc += sec / 3600 * cfg('sammelRate') * m;
+        while (b.acc >= 1) {
+          b.acc -= 1;
+          const k = b.opt !== 'zufall' && RES[b.opt] ? b.opt : pick(DORF_RES);
+          G.res[k] += 1;
+        }
+        continue;
+      }
+      let left = sec * m;
+      while (left > 0) {
+        if (!b.job && !startJob(b)) break;
+        const need = b.job.need - b.job.done;
+        if (left >= need) { left -= need; finishJob(b); } else { b.job.done += left; left = 0; }
+      }
+    }
+    t += step;
+  }
+  D.last = now;
+}
+
 // ---------- Start ----------
 function initGame() {
   const had = load();
@@ -758,6 +981,7 @@ function initGame() {
   let off = null;
   if (had) { const sec = (Date.now() - G.lastTime) / 1000; off = applyOffline(sec); }
   calcStats(); W.hp = S.maxHp;
+  dorfUpdate(Date.now());
   return off;
 }
 if (typeof module !== 'undefined') module.exports = { initGame, tick, get G() { return G; }, get W() { return W; }, get S() { return S; } };
