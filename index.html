@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Leerenfront">
+<meta name="theme-color" content="#07050f">
+<title>Wächter der Leerenfront</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header id="top">
+    <div class="tl">
+      <div class="wv">Welle <b id="wNum">1</b></div>
+      <div class="wt"><span id="wTime">3:00</span> <span id="dn">☀</span></div>
+    </div>
+    <div class="tm">
+      <div id="wInfo"></div>
+      <div id="resBar"></div>
+    </div>
+    <div class="tr">
+      <button id="bPrev" class="gb sm">◀</button>
+      <button id="bAuto" class="gb sm">AUTO</button>
+      <button id="bNext" class="gb sm">▶</button>
+    </div>
+  </header>
+  <div id="stage"><canvas id="cv"></canvas><div id="resInd"></div></div>
+  <div id="hbars">
+    <div class="bar hp"><i id="hpFill"></i><i id="abFill"></i><span id="hpTxt"></span></div>
+    <div class="bar xp"><i id="xpFill"></i><span id="xpTxt"></span></div>
+  </div>
+  <div id="abil"></div>
+  <nav id="tabs"></nav>
+  <main id="panel"></main>
+</div>
+<div id="modal" class="hidden"><div class="mbox" id="mbox"></div></div>
+<div id="toast"></div>
+<script src="data.js"></script>
+<script src="game.js"></script>
+<script src="ui.js"></script>
+</body>
+</html>
