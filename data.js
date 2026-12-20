@@ -45,6 +45,17 @@ const STANDARD = {
   sammelRate: 12,          // Rohstoffe pro Arbeitsstunde (Sammler)
   zeitRuestung: 20, zeitSockel: 30, zeitSchleifen: 10, zeitRohstein: 30, zeitRolle: 30, // Minuten
   sockelMax: [1, 1, 1, 2, 2, 3, 3, 4, 4, 4], // zusätzliche Sockel je Seltenheit
+  zeitUmschmieden: 30,     // Minuten
+  // Forschungsplätze
+  platz2Splitter: 5000, platz2Essenz: 500, platz3Splitter: 25000, platz3Essenz: 2500, platz3Sonne: 50,
+  // Rollender Händler
+  handelVon: 8, handelBis: 18,   // Abfahrten (Uhr), feste Zeiten
+  handelFahrt: 30,         // Minuten je Richtung
+  handelKurs: 0.7,         // Schloss tauscht zu 70 % des Werts
+  handelLohn: 0.1,         // 10 % der Ware als Lohn
+  handelKap: 200,          // Ladung (Einheiten) ohne Ausbau
+  // Werte je Rohstoff: Splitter, Essenz, Sonne, Urkern, Holz, Stein, Erz, Kristall, Arkan
+  handelWerte: [1, 8, 40, 200, 4, 4, 3, 3, 2],
 };
 // Alte Standardwerte (für die Umstellung gespeicherter Verwaltungswerte)
 const ALT_STANDARD = { dropNormal: [0.04], dropSchwer: [0.07], dropFliegend: [0.06], anzHeld: [2], anzBoss: [3], anzUrtum: [5], anzTitan: [6] };
@@ -77,7 +88,14 @@ const CFG_INFO = [
     ['arbeitVon', 'Arbeitsfenster ab (Uhr)'], ['arbeitBis', 'Arbeitsfenster bis (Uhr)'], ['erholungProStunde', 'Erholung je Ruhestunde (%)'],
     ['erholungMax', 'Erholung höchstens (%)'], ['erholungDauer', 'Erholung wirkt (Stunden)'], ['bewTempo', 'Tempo je Bewohnerstufe (%)'],
     ['gebTempo', 'Tempo je Gebäudestufe (%)'], ['sammelRate', 'Sammler: Rohstoffe je Stunde'], ['zeitRuestung', 'Ausrüstung fertigen (Min.)'],
-    ['zeitSockel', 'Sockel schlagen (Min.)'], ['zeitSchleifen', 'Edelsteine veredeln (Min.)'], ['zeitRohstein', 'Edelstein schleifen (Min.)'], ['zeitRolle', 'Verzauberungsrolle (Min.)'],
+    ['zeitSockel', 'Sockel schlagen (Min.)'], ['zeitUmschmieden', 'Umschmieden (Min.)'], ['zeitSchleifen', 'Edelsteine veredeln (Min.)'], ['zeitRohstein', 'Edelstein schleifen (Min.)'], ['zeitRolle', 'Verzauberungsrolle (Min.)'],
+  ]],
+  ['Forschungsplätze', [
+    ['platz2Splitter', 'Platz 2: Splitter'], ['platz2Essenz', 'Platz 2: Essenz'], ['platz3Splitter', 'Platz 3: Splitter'], ['platz3Essenz', 'Platz 3: Essenz'], ['platz3Sonne', 'Platz 3: Sonnenfragmente'],
+  ]],
+  ['Rollender Händler', [
+    ['handelVon', 'Erste Abfahrt (Uhr)'], ['handelBis', 'Letzte Abfahrt (Uhr)'], ['handelFahrt', 'Fahrzeit je Richtung (Min.)'],
+    ['handelKurs', 'Kurs beim Schloss (0–1)'], ['handelLohn', 'Lohn (Anteil der Ware, 0–1)'], ['handelKap', 'Ladung ohne Ausbau'],
   ]],
   ['Offline', [
     ['offlineMaxStunden', 'Offline max. Stunden'], ['offlineEffizienz', 'Offline-Effizienz (0–1)'],
@@ -260,12 +278,19 @@ const GEBAEUDE = {
   sammler: { n: 'Sammlerhütte', ic: '🪓', beruf: 'sammler', k: { holz: [30, 1.5], stein: [30, 1.5], splitter: [40, 1.5] } },
 };
 const BERUFE = {
-  schmied: { n: 'Schmied', geb: 'schmiede', tasks: ['ruestung', 'sockel'] },
+  schmied: { n: 'Schmied', geb: 'schmiede', tasks: ['ruestung', 'sockel', 'umschmieden'] },
   juwelier: { n: 'Juwelier', geb: 'juwelier', tasks: ['schleifen', 'rohstein'] },
   verzauberer: { n: 'Verzauberer', geb: 'verzauber', tasks: ['rolle'] },
   sammler: { n: 'Sammler', geb: 'sammler', tasks: ['sammeln'] },
 };
+const HANDEL_AUSBAU = {
+  fahrplan: { n: 'Fahrplan', d: 'Häufigere Abfahrten und ein Wagen mehr (60 → 30 → 20 → 15 Min.)', max: 3, k: { splitter: [3000, 3], essenz: [300, 3] } },
+  ladung: { n: 'Ladekapazität', d: '+50 % Ladung je Stufe', max: 20, k: { splitter: [800, 1.6], essenz: [60, 1.6] } },
+  zug: { n: 'Zugtiere', d: '−8 % Fahrzeit je Stufe', max: 10, k: { splitter: [1500, 1.7], essenz: [150, 1.7] } },
+  verhandeln: { n: 'Verhandeln', d: '+2 % Kurs je Stufe (bis 90 %)', max: 10, k: { splitter: [2000, 1.8], essenz: [200, 1.8], sonne: [5, 1.6] } },
+};
 const TASKS = {
+  umschmieden: 'Umschmieden (Warteschlange)',
   ruestung: 'Ausrüstung fertigen', sockel: 'Sockel schlagen (Warteschlange)', schleifen: 'Edelsteine veredeln (3 gleiche → 1 höhere Stufe)',
   rohstein: 'Neuen Edelstein schleifen', rolle: 'Verzauberungsrolle herstellen', sammeln: 'Rohstoffe sammeln',
 };

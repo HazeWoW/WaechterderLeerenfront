@@ -285,7 +285,7 @@ function uiRefreshTop() {
   $('dn').textContent = isNight() ? '🌙' : '☀';
   const bw = isBossWave(G.wave);
   let info = bw ? (W.bossKilled ? '✔ Boss besiegt' : `⚠ ${bossTypeOf(G.wave) === 'urtum' ? 'Urtum' : 'Boss'} besiegen, um weiterzukommen`) : (isNight() ? 'Nacht: weniger Gegner' : 'Halte die Front');
-  if (G.research.active) { const r = RESEARCH.find(x => x.id === G.research.active.id); info += `  ·  🔬 ${r.n} ${fmtT((G.research.active.end - Date.now()) / 1000)}`; }
+  if (G.research.act.length) { const a = G.research.act.reduce((x, y) => x.end < y.end ? x : y), r = RESEARCH.find(x => x.id === a.id); info += `  ·  🔬 ${G.research.act.length > 1 ? G.research.act.length + '× · ' : ''}${r.n} ${fmtT((a.end - Date.now()) / 1000)}`; }
   $('wInfo').textContent = info;
   $('resBar').innerHTML = MAIN_RES.map(k => `<span style="color:${RES[k].c}">${RES[k].ic} <b>${fmt(G.res[k])}</b></span>`).join('');
   $('bAuto').classList.toggle('on', G.auto);
@@ -318,7 +318,7 @@ function buildStatic() {
     if (b.dataset.ab === 'auto') { G.opt.autoAbil = !G.opt.autoAbil; uiToast(G.opt.autoAbil ? 'Fähigkeiten automatisch' : 'Fähigkeiten manuell'); }
     else if (!tryAbility(b.dataset.ab, true)) { const a = ABIL.find(x => x.id === b.dataset.ab); if (W.cd[a.id] > 0) uiToast(`${a.n} lädt noch`); else uiToast('Kein Ziel in Reichweite'); }
   };
-  const tabs = [['ausr', 'Ausrüstung', '🛡'], ['tasche', 'Taschen', '🎒'], ['dorf', 'Dorf', '🏘'], ['werte', 'Werte', '📜'], ['fert', 'Fertigkeiten', '⚔'], ['forsch', 'Forschung', '🔬'], ['chronik', 'Chronik', '📖'], ['verw', 'Verwaltung', '⚙']];
+  const tabs = [['ausr', 'Ausrüstung', '🛡'], ['tasche', 'Taschen', '🎒'], ['dorf', 'Dorf', '🏘'], ['handel', 'Händler', '🐴'], ['werte', 'Werte', '📜'], ['fert', 'Fertigkeiten', '⚔'], ['forsch', 'Forschung', '🔬'], ['chronik', 'Chronik', '📖'], ['verw', 'Verwaltung', '⚙']];
   $('tabs').innerHTML = tabs.map(t => `<button class="tab${t[0] === tab ? ' act' : ''}" data-t="${t[0]}"><span class="ti">${t[2]}</span>${t[1]}${t[0] === 'tasche' ? '<span class="bd" style="display:none"></span>' : ''}</button>`).join('');
   $('tabs').onclick = e => { const b = e.target.closest('[data-t]'); if (!b) return; tab = b.dataset.t; document.querySelectorAll('.tab').forEach(x => x.classList.toggle('act', x === b)); renderPanel(true); $('panel').scrollTop = 0; };
   $('bAuto').onclick = () => { G.auto = !G.auto; uiToast(G.auto ? 'Auto-Fortschritt an' : 'Auto-Fortschritt aus – Welle wird wiederholt'); uiRefreshTop(); };
@@ -402,6 +402,8 @@ function showItem(id) {
   } else h += `<button class="gb" data-a="uneq" data-s="${f.where}">Ablegen</button>`;
   const eg = enchantable(it);
   if (eg && G.enchants.some(e => e.grp === eg)) h += `<button class="gb" data-a="enchlist" data-i="${id}">✨ Verzaubern</button>`;
+  const rq = rerollQueued(id), rs = rerollStats(it);
+  if (rs.length) h += `<button class="gb" data-a="rrlist" data-i="${id}">${rq ? '⏳ Umschmieden: ' + STAT[rq.stat].n : '⚒ Umschmieden'}</button>`;
   if (canSockel(it)) h += `<button class="gb" data-a="sockq" data-i="${id}">${G.dorf.sockQ.includes(id) ? '⏳ Sockel-Auftrag zurückziehen' : '🔨 Sockel schlagen lassen'}</button>`;
   h += '</div>';
   h += `<div class="mut" style="font-size:11px;margin-top:6px">Vom Schmied geschlagene Sockel: ${it.addSock || 0} / ${cfg('sockelMax')[it.r]}${G.dorf.sockQ.includes(id) ? ' · steht in der Warteschlange der Schmiede' : ''}</div>`;
@@ -452,6 +454,15 @@ function modalClick(e) {
   else if (a === 'doench') { applyEnch(id, +b.dataset.e); eqVer++; showItem(id); renderPanel(true); }
   else if (a === 'sockq') { toggleSockQ(id); showItem(id); uiToast(G.dorf.sockQ.includes(id) ? 'An die Schmiede übergeben' : 'Auftrag zurückgezogen'); }
   else if (a === 'dohire') { const nb = anwerben(b.dataset.b); closeModal(); if (nb) uiToast(`${nb.n} zieht ins Dorf`); renderPanel(true); }
+  else if (a === 'rrlist') {
+    const f = findItem(id), it = f.it, rq = rerollQueued(id), n = it.reroll || 0, fk = Math.pow(1.5, n) * (1 + it.r);
+    let h = `<h3>Umschmieden</h3><div class="mut" style="font-size:12px;margin-bottom:6px">Wähle einen grünen Zusatzwert. Der Schmied würfelt ihn neu (Art und Wert). Kosten: ${costHtml({ essenz: Math.round(10 * fk), arkan: Math.round(20 * fk) })} · bisher ${n}× umgeschmiedet</div>`;
+    for (const k of rerollStats(it)) h += `<div class="itm" data-a="rrq" data-i="${id}" data-k="${k}"><span class="in grn">${fmtStat(k, it.stats[k])}</span>${rq && rq.stat === k ? '<span class="il">⏳ eingereiht</span>' : ''}</div>`;
+    if (rq) h += `<button class="gb red" data-a="rrq" data-i="${id}" data-k="">Auftrag zurückziehen</button> `;
+    h += `<button class="gb" data-a="back" data-i="${id}">Zurück</button>`;
+    openModal(h);
+  }
+  else if (a === 'rrq') { queueReroll(id, b.dataset.k); uiToast(b.dataset.k ? 'An die Schmiede übergeben' : 'Auftrag zurückgezogen'); showItem(id); renderPanel(true); }
   else if (a === 'back') showItem(id);
   else if (a === 'show') showItem(id);
 }
@@ -464,9 +475,10 @@ function itemRow(it, act) {
 function renderPanel(force) {
   const p = $('panel');
   if (!force && tab === 'verw') return;
-  const fn = { ausr: pAusr, tasche: pTasche, dorf: pDorf, werte: pWerte, fert: pFert, forsch: pForsch, chronik: pChronik, verw: pVerw }[tab];
+  const fn = { ausr: pAusr, tasche: pTasche, dorf: pDorf, handel: pHandel, werte: pWerte, fert: pFert, forsch: pForsch, chronik: pChronik, verw: pVerw }[tab];
   const st = p.scrollTop; p.innerHTML = fn(); p.scrollTop = st;
   if (tab === 'dorf') dorfLive();
+  if (tab === 'handel') { hLive(); hPreview(); }
 }
 function pAusr() {
   let h = '', grp = null;
@@ -545,12 +557,15 @@ function pFert() {
 }
 function costHtml(c) { return Object.entries(c).map(([k, v]) => `<span style="color:${(G.res[k] || 0) >= v ? RES[k].c : 'var(--red)'}">${RES[k].ic} ${fmt(v)}</span>`).join(''); }
 function pForsch() {
-  let h = '';
-  const a = G.research.active;
-  if (a) {
+  let h = `<div class="box"><h3>Laufende Forschung <small>Plätze ${G.research.act.length} / ${resSlots()}</small></h3>`;
+  for (const a of G.research.act) {
     const r = RESEARCH.find(x => x.id === a.id), p = (Date.now() - a.start) / (a.end - a.start) * 100;
-    h += `<div class="box"><h3>Laufende Forschung <small>${fmtT((a.end - Date.now()) / 1000)}</small></h3><div>${r.n} → Stufe ${(G.research.lv[r.id] || 0) + 1}</div><div class="pb"><i style="width:${Math.min(100, p)}%"></i></div><div style="margin-top:6px"><button class="gb sm red" data-a="rcancel">Abbrechen (50 % zurück)</button></div></div>`;
-  } else h += '<div class="box mut" style="font-size:12px">Keine laufende Forschung. Es läuft immer eine Forschung gleichzeitig.</div>';
+    h += `<div class="row" style="display:block"><div style="display:flex;justify-content:space-between"><span>${r.n} → Stufe ${(G.research.lv[r.id] || 0) + 1}</span><span class="mut">${fmtT((a.end - Date.now()) / 1000)}</span></div><div class="pb"><i style="width:${Math.min(100, p)}%"></i></div><div style="margin-top:4px"><button class="gb sm red" data-a="rcancel" data-r="${r.id}">Abbrechen (50 % zurück)</button></div></div>`;
+  }
+  if (!G.research.act.length) h += '<div class="mut" style="font-size:12px">Keine laufende Forschung.</div>';
+  if (resSlots() < 3) { const c = slotCost(resSlots() + 1), ok = canAfford(c); h += `<div class="row" style="border:0;margin-top:4px"><button class="gb sm${ok ? ' on' : ''}" data-a="rslot" ${ok ? '' : 'disabled'}>Platz ${resSlots() + 1} freischalten</button><span class="cost sp" style="font-size:12px">${costHtml(c)}</span></div>`; }
+  h += '</div>';
+  const full = G.research.act.length >= resSlots();
   const kats = [...new Set(RESEARCH.map(r => r.kat))];
   for (const k of kats) {
     const open = G.opt.openKat[k] !== false;
@@ -559,8 +574,8 @@ function pForsch() {
       const list = RESEARCH.filter(r => r.kat === k).sort((x, y) => researchTime(x, G.research.lv[x.id] || 0) - researchTime(y, G.research.lv[y.id] || 0));
       for (const r of list) {
         const lv = G.research.lv[r.id] || 0, max = lv >= r.max;
-        const c = researchCost(r, lv), can = !max && !a && canAfford(c);
-        h += `<div class="row" style="display:block"><div style="display:flex;justify-content:space-between;gap:6px"><span><b>${r.n}</b> <span class="mut">${lv}/${r.max}</span></span>${max ? '<span class="grn">Maximal</span>' : `<button class="gb sm${can ? ' on' : ''}" data-a="rstart" data-r="${r.id}" ${can ? '' : 'disabled'}>Erforschen</button>`}</div><div class="mut" style="font-size:12px">${r.d}${lv ? ' · gesamt ' + r.d.replace(/[\d,]+/, m => deD(r1(parseFloat(m.replace(',', '.')) * lv))) : ''}</div>${max ? '' : `<div class="cost" style="font-size:12px">${costHtml(c)} <span class="mut">⏱ ${fmtT(researchTime(r, lv))}</span></div>`}</div>`;
+        const c = researchCost(r, lv), run = isResearching(r.id), can = !max && !full && !run && canAfford(c);
+        h += `<div class="row" style="display:block"><div style="display:flex;justify-content:space-between;gap:6px"><span><b>${r.n}</b> <span class="mut">${lv}/${r.max}</span></span>${max ? '<span class="grn">Maximal</span>' : (run ? '<span class="mut">läuft …</span>' : `<button class="gb sm${can ? ' on' : ''}" data-a="rstart" data-r="${r.id}" ${can ? '' : 'disabled'}>Erforschen</button>`)}</div><div class="mut" style="font-size:12px">${r.d}${lv ? ' · gesamt ' + r.d.replace(/[\d,]+/, m => deD(r1(parseFloat(m.replace(',', '.')) * lv))) : ''}</div>${max ? '' : `<div class="cost" style="font-size:12px">${costHtml(c)} <span class="mut">⏱ ${fmtT(researchTime(r, lv))}</span></div>`}</div>`;
       }
     }
     h += '</div>';
@@ -614,6 +629,10 @@ function pDorf() {
         const q = D.sockQ.map(i => findItem(i)).filter(Boolean);
         h += q.length ? q.map(f => `<div class="row"><span class="sp" style="color:${rarC(f.it.r)};font-size:12px">${esc(f.it.name)} <span class="mut">(${f.it.addSock || 0}/${cfg('sockelMax')[f.it.r]})</span></span><button class="gb sm" data-a="unq" data-i="${f.it.id}">✕</button></div>`).join('') : '<div class="mut" style="font-size:11px">Leer. Über einen Gegenstand „🔨 Sockel schlagen lassen“ tippen.</div>';
         h += '</div>';
+        h += `<div style="margin-top:6px"><b class="ser" style="color:var(--gold);font-size:13px">Umschmieden-Warteschlange</b>`;
+        const rq = D.rerollQ.map(q => ({ q, f: findItem(q.item) })).filter(x => x.f);
+        h += rq.length ? rq.map(x => `<div class="row"><span class="sp" style="color:${rarC(x.f.it.r)};font-size:12px">${esc(x.f.it.name)} <span class="mut">(${STAT[x.q.stat].n})</span></span><button class="gb sm" data-a="unrr" data-i="${x.f.it.id}">✕</button></div>`).join('') : '<div class="mut" style="font-size:11px">Leer. Über einen Gegenstand „⚒ Umschmieden“ tippen.</div>';
+        h += '</div>';
       }
     }
     h += '</div>';
@@ -638,6 +657,45 @@ function dorfLive() {
     } else { dp.style.width = '0'; dt.innerHTML = b.block ? `<span class="redt">${b.block}</span>` : '<span class="mut">wartet auf Arbeitsbeginn</span>'; }
   }
 }
+
+let hSel = { v: 'splitter', n: 'holz' };
+function fmtUhr(ms) { const d = new Date(ms); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; }
+function hPreview() {
+  const v = $('hVon'), n = $('hNach'), m = $('hMenge'), o = $('hPrev'); if (!v || !o) return;
+  hSel = { v: v.value, n: n.value };
+  const menge = Math.floor(+m.value || 0);
+  o.innerHTML = v.value === n.value ? '<span class="redt">Gleicher Rohstoff</span>' : `≈ ${fmt(hErhalt(v.value, n.value, menge))} ${RES[n.value].ic} ${RES[n.value].n} <span class="mut">(Lohn ${Math.round(cfg('handelLohn') * 100)} %, Kurs ${Math.round(hKurs() * 100)} %)</span>`;
+}
+function pHandel() {
+  const H = G.handel, rs = Object.keys(RES);
+  let h = `<div class="box"><h3>🐴 Rollender Händler <small>Wagen ${H.fahrten.length} / ${hWagen()} unterwegs</small></h3>`;
+  h += `<div class="mut" style="font-size:12px">Fährt ${hTakt() === 60 ? 'zur vollen Stunde' : 'alle ' + hTakt() + ' Minuten'} zwischen ${cfg('handelVon')} und ${cfg('handelBis')} Uhr zum Schloss, tauscht dort und kommt zurück. Fahrzeit je Richtung ${deD(r1(hFahrt()))} Min.</div>`;
+  h += `<div style="margin-top:6px;font-size:13px" id="hNext"></div><div id="hTrips"></div></div>`;
+  // Ladung
+  h += `<div class="box"><h3>Ladung für die nächste Abfahrt <small>${fmt(hGeladen())} / ${fmt(hKap())}</small></h3>`;
+  h += H.posten.length ? H.posten.map((p, i) => `<div class="row"><span class="sp" style="font-size:13px"><span style="color:${RES[p.von].c}">${fmt(p.menge)} ${RES[p.von].ic} ${RES[p.von].n}</span> → <span style="color:${RES[p.nach].c}">≈ ${fmt(hErhalt(p.von, p.nach, p.menge))} ${RES[p.nach].ic} ${RES[p.nach].n}</span>${G.res[p.von] < p.menge ? ' <span class="redt">(nur ' + fmt(G.res[p.von]) + ' da)</span>' : ''}</span><button class="gb sm" data-a="hdel" data-i="${i}">✕</button></div>`).join('') : '<div class="mut" style="font-size:12px">Noch nichts geladen.</div>';
+  const opts = sel => rs.map(k => `<option value="${k}" ${k === sel ? 'selected' : ''}>${RES[k].ic} ${RES[k].n}</option>`).join('');
+  h += `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px"><label class="mut" style="font-size:11px">Abgeben<br><select id="hVon" style="width:100%">${opts(hSel.v)}</select></label><label class="mut" style="font-size:11px">Eintauschen gegen<br><select id="hNach" style="width:100%">${opts(hSel.n)}</select></label></div>`;
+  h += `<div class="row" style="border:0"><input type="number" id="hMenge" min="1" placeholder="Menge" style="width:110px;text-align:left"><button class="gb sm" data-a="hmax">Max</button><button class="gb sm on" data-a="hadd">Laden</button></div>`;
+  h += `<div style="font-size:12px" id="hPrev"></div>`;
+  h += `<div class="row" style="border:0;margin-top:4px"><button class="gb sm${H.dauer ? ' on' : ''}" data-a="hdauer">${H.dauer ? '✔ Dauerauftrag an' : 'Dauerauftrag aus'}</button><span class="mut sp" style="font-size:11px">${H.dauer ? 'Jede Abfahrt nimmt dieselbe Ladung mit, solange genug da ist.' : 'Die Ladung fährt einmal mit, danach ist der Wagen leer.'}</span></div></div>`;
+  // Kurse
+  h += `<div class="box"><h3>Werte beim Schloss <small>Kurs ${Math.round(hKurs() * 100)} %</small></h3><div class="grid2">${rs.map(k => `<span style="color:${RES[k].c}">${RES[k].ic} ${RES[k].n}</span><span class="v">${deD(hWert(k))}</span>`).join('')}</div><div class="mut" style="font-size:11px;margin-top:4px">Beispiel: 100 Splitter → ${hErhalt('splitter', 'holz', 100)} Holz</div></div>`;
+  // Ausbau
+  h += `<div class="box"><h3>Wagen ausbauen</h3>`;
+  for (const k in HANDEL_AUSBAU) {
+    const d = HANDEL_AUSBAU[k], L = H.lv[k], mx = L >= d.max, c = mx ? {} : hAusbauKosten(k), ok = !mx && canAfford(c);
+    h += `<div class="row" style="display:block"><div style="display:flex;justify-content:space-between;gap:6px"><span><b>${d.n}</b> <span class="mut">${L}/${d.max}</span></span>${mx ? '<span class="grn">Maximal</span>' : `<button class="gb sm${ok ? ' on' : ''}" data-a="hupg" data-k="${k}" ${ok ? '' : 'disabled'}>Ausbauen</button>`}</div><div class="mut" style="font-size:12px">${d.d}</div>${mx ? '' : `<div class="cost" style="font-size:12px">${costHtml(c)}</div>`}</div>`;
+  }
+  return h + '</div>';
+}
+function hLive() {
+  const H = G.handel, now = Date.now(), n = hNaechste(now + 1), el = $('hNext'); if (!el) return;
+  const free = H.fahrten.length < hWagen();
+  el.innerHTML = n ? `Nächste Abfahrt: <b style="color:var(--gold)">${new Date(n).toDateString() === new Date(now).toDateString() ? fmtUhr(n) : 'morgen ' + fmtUhr(n)}</b> <span class="mut">(in ${fmtT((n - now) / 1000)})</span>${free ? '' : ' <span class="redt">– alle Wagen unterwegs</span>'}${H.posten.length ? '' : ' <span class="mut">– nichts geladen</span>'}` : '';
+  $('hTrips').innerHTML = H.fahrten.map(f => { const p = Math.min(100, (now - f.ab) / (f.an - f.ab) * 100), hin = now < (f.ab + f.an) / 2; return `<div class="row" style="display:block"><div style="font-size:12px">${hin ? '→ unterwegs zum Schloss' : '← auf dem Rückweg'} · zurück um ${fmtUhr(f.an)} <span class="mut">(${fmtT((f.an - now) / 1000)})</span></div><div style="font-size:11px" class="mut">${f.ware.map(w => `${fmt(w.menge)} ${RES[w.von].ic} → ${fmt(w.erhalt)} ${RES[w.nach].ic}`).join(' · ')}</div><div class="pb gold"><i style="width:${p}%"></i></div></div>`; }).join('');
+}
+document.addEventListener('input', e => { if (e.target.id === 'hMenge') hPreview(); });
 function pChronik() {
   const st = G.stats, kills = Object.values(st.kills).reduce((a, b) => a + b, 0);
   let h = `<div class="box"><h3>Statistik</h3><div class="grid2">`;
@@ -663,6 +721,9 @@ function pVerw() {
   h += `<div class="box"><h3>Zusätzliche Sockel (Schmied)</h3>`;
   RAR.forEach((r, i) => { h += `<div class="cfgrow"><span style="color:${r.c}">${r.n}</span><input type="number" style="width:56px" data-arr="sockelMax" data-ix="${i}" value="${cfg('sockelMax')[i]}"></div>`; });
   h += '</div>';
+  h += `<div class="box"><h3>Händler: Wert je Rohstoff</h3>`;
+  Object.keys(RES).forEach((k, i) => { h += `<div class="cfgrow"><span style="color:${RES[k].c}">${RES[k].ic} ${RES[k].n}</span><input type="number" step="any" style="width:70px" data-arr="handelWerte" data-ix="${i}" value="${cfg('handelWerte')[i]}"></div>`; });
+  h += '</div>';
   h += `<div class="box"><div class="acts" style="margin-top:0"><button class="gb on" data-a="cfgsave">Speichern</button><button class="gb" data-a="cfgreset">Standardwerte</button></div></div>`;
   h += `<div class="box"><h3>Spielstand</h3><div class="acts" style="margin-top:0"><button class="gb" data-a="export">Exportieren</button><button class="gb" data-a="import">Importieren</button><button class="gb red" data-a="wipe">Spiel zurücksetzen</button></div><textarea id="saveTxt" placeholder="Hier erscheint der Export bzw. hier einfügen zum Importieren"></textarea></div>`;
   return h;
@@ -687,12 +748,19 @@ function panelClick(e) {
   else if (a === 'upg') { if (gebAusbau(b.dataset.g)) { uiToast(`${GEBAEUDE[b.dataset.g].n} → Stufe ${G.dorf.geb[b.dataset.g]}`); renderPanel(true); } }
   else if (a === 'fire') { const bw = G.dorf.bew.find(x => x.id === +b.dataset.id); if (bw && confirm(`${bw.n} entlassen? Ein laufender Auftrag wird erstattet.`)) { entlassen(bw.id); renderPanel(true); } }
   else if (a === 'unq') { toggleSockQ(+b.dataset.i); renderPanel(true); }
+  else if (a === 'unrr') { queueReroll(+b.dataset.i, null); renderPanel(true); }
   else if (a === 'rstart') { if (startResearch(b.dataset.r)) { uiToast('Forschung gestartet'); renderPanel(true); } }
-  else if (a === 'rcancel') { if (confirm('Forschung abbrechen? Du erhältst 50 % der Kosten zurück.')) { cancelResearch(); renderPanel(true); } }
+  else if (a === 'rcancel') { if (confirm('Forschung abbrechen? Du erhältst 50 % der Kosten zurück.')) { cancelResearch(b.dataset.r); renderPanel(true); } }
+  else if (a === 'rslot') { if (buySlot()) { uiToast(`Forschungsplatz ${resSlots()} freigeschaltet`); renderPanel(true); } }
+  else if (a === 'hupg') { if (hAusbau(b.dataset.k)) { uiToast(`${HANDEL_AUSBAU[b.dataset.k].n} → Stufe ${G.handel.lv[b.dataset.k]}`); renderPanel(true); } }
+  else if (a === 'hadd') { const v = $('hVon').value, n = $('hNach').value, m = +$('hMenge').value; if (v === n) { uiToast('Gleicher Rohstoff'); return; } if (hAddPosten(v, n, m)) { hSel = { v, n }; renderPanel(true); } else uiToast(hGeladen() + m > hKap() ? 'Wagen ist zu voll' : 'Ungültige Menge'); }
+  else if (a === 'hdel') { G.handel.posten.splice(+b.dataset.i, 1); renderPanel(true); }
+  else if (a === 'hdauer') { G.handel.dauer = !G.handel.dauer; renderPanel(true); }
+  else if (a === 'hmax') { const v = $('hVon').value; $('hMenge').value = Math.max(0, Math.min(Math.floor(G.res[v]), hKap() - hGeladen())); hPreview(); }
   else if (a === 'kat') { G.opt.openKat[b.dataset.k] = G.opt.openKat[b.dataset.k] === false; renderPanel(true); }
   else if (a === 'cfgsave') {
     document.querySelectorAll('[data-cfg]').forEach(i => { const v = parseFloat(i.value), k = i.dataset.cfg; if (isNaN(v)) return; if (v === STANDARD[k]) delete G.cfg[k]; else G.cfg[k] = v; });
-    for (const arr of ['gewicht', 'abWelle', 'sockelMax']) { const v = cfg(arr).slice(); document.querySelectorAll(`[data-arr=${arr}]`).forEach(i => { const x = parseFloat(i.value); if (!isNaN(x)) v[+i.dataset.ix] = x; }); if (JSON.stringify(v) === JSON.stringify(STANDARD[arr])) delete G.cfg[arr]; else G.cfg[arr] = v; }
+    for (const arr of ['gewicht', 'abWelle', 'sockelMax', 'handelWerte']) { const v = cfg(arr).slice(); document.querySelectorAll(`[data-arr=${arr}]`).forEach(i => { const x = parseFloat(i.value); if (!isNaN(x)) v[+i.dataset.ix] = x; }); if (JSON.stringify(v) === JSON.stringify(STANDARD[arr])) delete G.cfg[arr]; else G.cfg[arr] = v; }
     calcStats(); save(); uiToast('Gespeichert'); bgDay = null;
   }
   else if (a === 'cfgreset') { if (confirm('Alle Verwaltungswerte auf Standard zurücksetzen?')) { G.cfg = {}; save(); renderPanel(true); uiToast('Standardwerte wiederhergestellt'); } }
@@ -704,6 +772,7 @@ function panelClick(e) {
   else if (a === 'wipe') { if (confirm('Wirklich ALLES zurücksetzen?') && confirm('Ganz sicher? Das kann nicht rückgängig gemacht werden.')) { localStorage.removeItem(SAVE_KEY); G = null; location.reload(); } }
 }
 document.addEventListener('change', e => {
+  if (e.target.id === 'hVon' || e.target.id === 'hNach') { hPreview(); return; }
   const d = e.target.dataset;
   if (d.dsel) { const id = +d.id, v = e.target.value; if (d.dsel === 'beruf') setBeruf(id, v); else setTask(id, d.dsel, v); renderPanel(true); return; }
   if (e.target.id === 'autoS') { G.opt.autoSalv = +e.target.value; uiToast(G.opt.autoSalv < 0 ? 'Auto-Zerlegen aus' : `Auto-Zerlegen bis ${RAR[G.opt.autoSalv].n}`); } });
@@ -732,7 +801,8 @@ function loop(now) {
   if (now - lastPanel > 1000) {
     lastPanel = now;
     if (tab === 'dorf') dorfLive();
-    const need = { ausr: UI_FLAGS.equip, tasche: UI_FLAGS.bag, dorf: UI_FLAGS.dorf, werte: UI_FLAGS.stats || true, fert: true, forsch: true, chronik: UI_FLAGS.log, verw: false }[tab];
+    if (tab === 'handel') hLive();
+    const need = { ausr: UI_FLAGS.equip, tasche: UI_FLAGS.bag, dorf: UI_FLAGS.dorf, handel: UI_FLAGS.handel, werte: UI_FLAGS.stats || true, fert: true, forsch: true, chronik: UI_FLAGS.log, verw: false }[tab];
     if (UI_FLAGS.equip || UI_FLAGS.stats) eqVer++;
     if (need && $('modal').classList.contains('hidden')) { renderPanel(); for (const k in UI_FLAGS) UI_FLAGS[k] = false; }
   }

@@ -1,14 +1,14 @@
 // =====================================================================
 //  Wächter der Leerenfront – Spiellogik
 // =====================================================================
-const VERSION = '1.1.0';
+const VERSION = '1.1.1';
 const SAVE_KEY = 'wdl_save_v1';
 const FW = 400, FH = 240, HERO_X = 40, HERO_Y = 182;
 
 let G = null;   // Spielstand (wird gespeichert)
 let W = null;   // Kampfwelt (flüchtig)
 let S = null;   // berechnete Werte
-const UI_FLAGS = { bag: true, equip: true, stats: true, skills: true, research: true, log: true, dorf: true };
+const UI_FLAGS = { bag: true, equip: true, stats: true, skills: true, research: true, log: true, dorf: true, handel: true };
 
 // ---------- Hilfen ----------
 const rand = Math.random;
@@ -37,11 +37,11 @@ function newState() {
     hero: { lvl: 1, xp: 0 }, wave: 1, cleared: 0, maxWave: 1, auto: true, waveTime: 0,
     skills: {}, equip: {}, bag: [], gems: [], enchants: [],
     res: { splitter: 0, essenz: 0, sonne: 0, urkern: 0, holz: 0, stein: 0, erz: 0, kristall: 0, arkan: 0 },
-    research: { lv: {}, active: null },
+    research: { lv: {}, act: [], slots: 1 },
     stats: { kills: {}, deaths: 0, titans: 0, titansSurvived: 0, bosses: 0, items: {}, playtime: 0, bestWave: 1 },
     cfg: {}, opt: { autoAbil: true, autoSalv: -1, openKat: {} },
     nextId: 1, log: [], rates: { xp: 0, items: 0, res: {}, skill: {} },
-    dorf: newDorf(),
+    dorf: newDorf(), handel: newHandel(),
   };
 }
 function save() {
@@ -60,6 +60,9 @@ function load() {
       G.opt = Object.assign(newState().opt, d.opt || {});
       G.rates = Object.assign(newState().rates, d.rates || {});
       G.res = Object.assign(newState().res, d.res || {});
+      G.research = Object.assign({ lv: {}, act: [], slots: 1 }, d.research || {});
+      if (G.research.active) { G.research.act.push(G.research.active); delete G.research.active; }
+      G.handel = Object.assign(newHandel(), d.handel || {}); G.handel.lv = Object.assign(newHandel().lv, (d.handel || {}).lv || {});
       G.dorf = Object.assign(newDorf(), d.dorf || {});
       G.dorf.geb = Object.assign(newDorf().geb, (d.dorf || {}).geb || {});
       // Umstellung: alte Standardwerte aus gespeicherter Verwaltung entfernen
@@ -94,27 +97,39 @@ function researchCost(r, lv) {
 }
 function researchTime(r, lv) { return Math.min(8 * 3600, Math.round(r.z[0] * Math.pow(r.z[1], lv))); }
 function canAfford(c) { for (const k in c) if ((G.res[k] || 0) < c[k]) return false; return true; }
+function resSlots() { return G.research.slots || 1; }
+function slotCost(n) { // Kosten für Platz n (2 oder 3)
+  return n === 2 ? { splitter: cfg('platz2Splitter'), essenz: cfg('platz2Essenz') } : { splitter: cfg('platz3Splitter'), essenz: cfg('platz3Essenz'), sonne: cfg('platz3Sonne') };
+}
+function buySlot() {
+  const n = resSlots() + 1; if (n > 3) return false;
+  const c = slotCost(n); if (!canAfford(c)) return false;
+  for (const k in c) G.res[k] -= c[k];
+  G.research.slots = n; addLog(`Forschungsplatz ${n} freigeschaltet`, 'res'); dirty('research'); return true;
+}
+function isResearching(id) { return G.research.act.some(a => a.id === id); }
 function startResearch(id) {
-  const r = RESEARCH.find(x => x.id === id); if (!r || G.research.active) return false;
+  const r = RESEARCH.find(x => x.id === id); if (!r || G.research.act.length >= resSlots() || isResearching(id)) return false;
   const lv = G.research.lv[id] || 0; if (lv >= r.max) return false;
   const c = researchCost(r, lv); if (!canAfford(c)) return false;
   for (const k in c) G.res[k] -= c[k];
-  G.research.active = { id, start: Date.now(), end: Date.now() + researchTime(r, lv) * 1000 };
+  G.research.act.push({ id, start: Date.now(), end: Date.now() + researchTime(r, lv) * 1000 });
   dirty('research'); return true;
 }
-function cancelResearch() {
-  const a = G.research.active; if (!a) return;
-  const r = RESEARCH.find(x => x.id === a.id), c = researchCost(r, G.research.lv[a.id] || 0);
+function cancelResearch(id) {
+  const i = G.research.act.findIndex(a => a.id === id); if (i < 0) return;
+  const a = G.research.act[i], r = RESEARCH.find(x => x.id === a.id), c = researchCost(r, G.research.lv[a.id] || 0);
   for (const k in c) G.res[k] += Math.floor(c[k] * 0.5);
-  G.research.active = null; dirty('research');
+  G.research.act.splice(i, 1); dirty('research');
 }
 function checkResearch() {
-  const a = G.research.active;
-  if (a && Date.now() >= a.end) {
+  const now = Date.now();
+  for (const a of G.research.act.slice()) {
+    if (now < a.end) continue;
     G.research.lv[a.id] = (G.research.lv[a.id] || 0) + 1;
     const r = RESEARCH.find(x => x.id === a.id);
     addLog(`Forschung abgeschlossen: ${r.n} Stufe ${G.research.lv[a.id]}`, 'res');
-    G.research.active = null; calcStats(); dirty('research', 'stats', 'dorf');
+    G.research.act.splice(G.research.act.indexOf(a), 1); calcStats(); dirty('research', 'stats', 'dorf');
     if (typeof uiToast === 'function') uiToast(`🔬 ${r.n} → Stufe ${G.research.lv[a.id]}`);
   }
 }
@@ -345,7 +360,7 @@ function salvageValue(it) {
   if (r >= 3) v.essenz = Math.round((r - 2) * (1 + it.ilvl / 20) * m);
   if (r >= 5) v.sonne = Math.round((r - 4) * m);
   if (r >= 7) v.urkern = Math.round((r - 6) * m);
-  if (r >= 1) v.arkan = Math.round(r * (1 + it.ilvl / 30) * m);
+  if (r >= 1) v.arkan = Math.round(r * (1 + it.ilvl / 30) * m * 0.5);
   return v;
 }
 function salvage(it, silent) {
@@ -462,7 +477,7 @@ let dorfT = 0;
 function tick(dt) {
   G.stats.playtime += dt;
   checkResearch();
-  dorfT += dt; if (dorfT >= 1) { dorfT = 0; dorfUpdate(Date.now()); }
+  dorfT += dt; if (dorfT >= 1) { dorfT = 0; dorfUpdate(Date.now()); handelUpdate(Date.now()); }
   updateFx(dt);
   if (W.banner) { W.banner.life -= dt; if (W.banner.life <= 0) W.banner = null; }
   if (W.dead > 0) { W.dead -= dt; if (W.dead <= 0) { W.hp = S.maxHp; } return; }
@@ -769,7 +784,7 @@ function applyOffline(sec) {
 // =====================================================================
 //  Dorf
 // =====================================================================
-function newDorf() { return { bew: [], geb: { rathaus: 1, schmiede: 1, juwelier: 1, verzauber: 1, sammler: 1 }, sockQ: [], last: 0, nid: 1 }; }
+function newDorf() { return { bew: [], geb: { rathaus: 1, schmiede: 1, juwelier: 1, verzauber: 1, sammler: 1 }, sockQ: [], rerollQ: [], last: 0, nid: 1 }; }
 function dorfPlaetze() {
   const ab = cfg('bewohnerAb'), alle = Math.max(1, cfg('bewohnerAlle'));
   const ausWellen = G.cleared >= ab ? 1 + Math.floor((G.cleared - ab) / alle) : 0;
@@ -822,6 +837,7 @@ function jobRefund(b) {
   if (!b.job) return;
   for (const k in b.job.cost || {}) G.res[k] += b.job.cost[k];
   if (b.job.gems) G.gems.push(...b.job.gems);
+  if (b.job.stat) G.dorf.rerollQ.unshift({ item: b.job.item, stat: b.job.stat });
   b.job = null;
 }
 function bewNeed(l) { return Math.round(60 * Math.pow(1.2, l)); } // Arbeitsminuten
@@ -868,6 +884,11 @@ function taskInfo(b) {
       const n = it.it.addSock || 0;
       return { min: cfg('zeitSockel') * Math.pow(2, n), cost: { erz: Math.round(30 * Math.pow(3, n)), kristall: Math.round(5 * Math.pow(3, n)), splitter: Math.round(100 * Math.pow(3, n)) }, it };
     }
+    case 'umschmieden': {
+      const q = rerollTarget(); if (!q) return { none: 'Keine Gegenstände zum Umschmieden in der Warteschlange' };
+      const n = q.f.it.reroll || 0, f = Math.pow(1.5, n) * (1 + q.f.it.r);
+      return { min: cfg('zeitUmschmieden'), cost: { essenz: Math.round(10 * f), arkan: Math.round(20 * f) }, rq: q };
+    }
     case 'schleifen': {
       const tri = findTriple(b.opt); if (!tri) return { none: 'Keine 3 gleichen Edelsteine vorhanden' };
       return { min: cfg('zeitSchleifen') * (tri.t + 1), cost: { kristall: 5 * (tri.t + 1) }, tri };
@@ -893,6 +914,20 @@ function findTriple(col) {
   for (const k in m) if (m[k].length >= 3) { const t = m[k][0].t; if (!best || t < best.t) best = { t, c: m[k][0].c, gems: m[k].slice(0, 3) }; }
   return best;
 }
+const PRIM_KEYS = ['armor', 'str', 'agi', 'int', 'sta'];
+function rerollStats(it) { return Object.keys(it.stats).filter(k => !PRIM_KEYS.includes(k)); }
+function rerollTarget() {
+  const Q = G.dorf.rerollQ;
+  while (Q.length) { const q = Q[0], f = findItem(q.item); if (f && f.it.stats[q.stat] !== undefined) return { q, f }; Q.shift(); }
+  return null;
+}
+function rerollQueued(itemId) { return G.dorf.rerollQ.find(q => q.item === itemId); }
+function queueReroll(itemId, stat) {
+  const i = G.dorf.rerollQ.findIndex(q => q.item === itemId);
+  if (i >= 0) G.dorf.rerollQ.splice(i, 1);
+  if (stat) G.dorf.rerollQ.push({ item: itemId, stat });
+  dirty('dorf');
+}
 function canSockel(it) { return (it.addSock || 0) < cfg('sockelMax')[it.r]; }
 function toggleSockQ(id) {
   const i = G.dorf.sockQ.indexOf(id);
@@ -907,6 +942,7 @@ function startJob(b) {
   b.job = { need: ti.min * 60, done: 0, cost: ti.cost };
   if (ti.tri) { for (const g of ti.tri.gems) G.gems.splice(G.gems.indexOf(g), 1); b.job.gems = ti.tri.gems; b.job.tri = { c: ti.tri.c, t: ti.tri.t }; }
   if (ti.it) b.job.item = ti.it.it.id;
+  if (ti.rq) { b.job.item = ti.rq.f.it.id; b.job.stat = ti.rq.q.stat; G.dorf.rerollQ.splice(G.dorf.rerollQ.indexOf(ti.rq.q), 1); }
   if (ti.tier !== undefined) b.job.tier = ti.tier;
   b.block = ''; return true;
 }
@@ -926,6 +962,18 @@ function finishJob(b) {
       else for (const k in j.cost) G.res[k] += j.cost[k];
       const qi = G.dorf.sockQ.indexOf(j.item); if (qi >= 0) G.dorf.sockQ.splice(qi, 1);
       calcStats(); break;
+    }
+    case 'umschmieden': {
+      const f = findItem(j.item);
+      if (f && f.it.stats[j.stat] !== undefined) {
+        const it = f.it, old = j.stat;
+        const pool = Object.keys(AFF_BASE).filter(k => (k !== 'block' || it.wt === 'schild') && (k === old || it.stats[k] === undefined));
+        const k = pick(pool), v = AFF_BASE[k] * (1 + it.ilvl * 0.03) * RAR[it.r].m * rnd(0.8, 1.2);
+        delete it.stats[old]; it.stats[k] = k === 'regen' ? r2(v) : r1(v);
+        it.reroll = (it.reroll || 0) + 1; calcStats();
+        addLog(`${b.n} hat umgeschmiedet: <span style="color:${RAR[it.r].c}">[${it.name}]</span> – ${STAT[old].n} → ${fmtStat(k, it.stats[k])}`, 'res');
+      } else for (const k in j.cost) G.res[k] += j.cost[k];
+      dirty('equip', 'stats'); break;
     }
     case 'schleifen': { const g = makeGem(j.tri.t + 1, j.tri.c); G.gems.push(g); addLog(`${b.n} hat veredelt: <span style="color:${GEM_FARBE[g.c].c}">${gemName(g)}</span>`, 'loot'); break; }
     case 'rohstein': { const g = makeGem(j.tier, b.opt !== 'zufall' && GEM_FARBE[b.opt] ? b.opt : undefined); G.gems.push(g); break; }
@@ -974,6 +1022,83 @@ function dorfUpdate(now) {
   D.last = now;
 }
 
+
+// =====================================================================
+//  Rollender Händler
+// =====================================================================
+function newHandel() { return { lv: { fahrplan: 0, ladung: 0, zug: 0, verhandeln: 0 }, posten: [], dauer: false, fahrten: [], last: 0 }; }
+const HANDEL_TAKT = [60, 30, 20, 15];
+function hTakt() { return HANDEL_TAKT[Math.min(3, G.handel.lv.fahrplan)]; }
+function hWagen() { return Math.min(3, G.handel.lv.fahrplan) + 1; }
+function hKap() { return Math.round(cfg('handelKap') * (1 + G.handel.lv.ladung * 0.5)); }
+function hFahrt() { return cfg('handelFahrt') * Math.pow(0.92, G.handel.lv.zug); } // Minuten je Richtung
+function hKurs() { return Math.min(0.9, cfg('handelKurs') + G.handel.lv.verhandeln * 0.02); }
+function hWert(k) { return cfg('handelWerte')[Object.keys(RES).indexOf(k)] || 1; }
+function hErhalt(von, nach, menge) { return Math.floor(menge * (1 - cfg('handelLohn')) * hWert(von) / hWert(nach) * hKurs()); }
+function hAusbauKosten(k) {
+  const d = HANDEL_AUSBAU[k], L = G.handel.lv[k], c = {};
+  for (const r in d.k) c[r] = Math.round(d.k[r][0] * Math.pow(d.k[r][1], L));
+  return c;
+}
+function hAusbau(k) {
+  const d = HANDEL_AUSBAU[k]; if (G.handel.lv[k] >= d.max) return false;
+  const c = hAusbauKosten(k); if (!canAfford(c)) return false;
+  for (const r in c) G.res[r] -= c[r];
+  G.handel.lv[k]++; addLog(`Händler: ${d.n} auf Stufe ${G.handel.lv[k]}`, 'res'); dirty('handel'); return true;
+}
+function hGeladen() { return G.handel.posten.reduce((a, p) => a + p.menge, 0); }
+function hAddPosten(von, nach, menge) {
+  menge = Math.floor(menge); if (!(menge > 0) || von === nach || !RES[von] || !RES[nach]) return false;
+  if (hGeladen() + menge > hKap()) return false;
+  const p = G.handel.posten.find(x => x.von === von && x.nach === nach);
+  if (p) p.menge += menge; else G.handel.posten.push({ von, nach, menge });
+  dirty('handel'); return true;
+}
+function hNaechste(ms) { // nächste Abfahrt ab ms (inklusive)
+  const t = hTakt() * 60000;
+  let x = Math.ceil(ms / t) * t;
+  for (let i = 0; i < 2000; i++, x += t) {
+    const d = new Date(x), h = d.getHours() + d.getMinutes() / 60;
+    if (d.getSeconds() || d.getMilliseconds()) { x = Math.ceil(x / 60000) * 60000; continue; }
+    if (h >= cfg('handelVon') && h <= cfg('handelBis') && d.getMinutes() % hTakt() === 0) return x;
+  }
+  return null;
+}
+function hAbfahrt(t) {
+  const H = G.handel;
+  if (!H.posten.length || H.fahrten.length >= hWagen()) return;
+  const ware = [];
+  for (const p of H.posten) {
+    const m = Math.min(p.menge, Math.floor(G.res[p.von] || 0)); if (m <= 0) continue;
+    G.res[p.von] -= m; ware.push({ von: p.von, nach: p.nach, menge: m, erhalt: hErhalt(p.von, p.nach, m) });
+  }
+  if (!H.dauer) H.posten = [];
+  if (!ware.length) return;
+  const f = hFahrt();
+  H.fahrten.push({ ab: t, an: t + f * 2 * 60000, ware });
+  dirty('handel');
+}
+function hRueckkehr(upTo) {
+  const H = G.handel;
+  for (const f of H.fahrten.slice()) {
+    if (f.an > upTo) continue;
+    for (const w of f.ware) G.res[w.nach] += w.erhalt;
+    addLog(`Händler zurück: ${f.ware.map(w => `${w.menge} ${RES[w.von].n} → ${w.erhalt} ${RES[w.nach].n}`).join(', ')}`, 'res');
+    H.fahrten.splice(H.fahrten.indexOf(f), 1); dirty('handel');
+  }
+}
+function handelUpdate(now) {
+  const H = G.handel;
+  if (!H.last) { H.last = now; return; }
+  let t = Math.max(H.last, now - 72 * 3600e3) + 1;
+  for (let i = 0; i < 500; i++) {
+    const n = hNaechste(t); if (n === null || n > now) break;
+    hRueckkehr(n); hAbfahrt(n); t = n + 1;
+  }
+  hRueckkehr(now);
+  H.last = now;
+}
+
 // ---------- Start ----------
 function initGame() {
   const had = load();
@@ -981,7 +1106,7 @@ function initGame() {
   let off = null;
   if (had) { const sec = (Date.now() - G.lastTime) / 1000; off = applyOffline(sec); }
   calcStats(); W.hp = S.maxHp;
-  dorfUpdate(Date.now());
+  dorfUpdate(Date.now()); handelUpdate(Date.now());
   return off;
 }
 if (typeof module !== 'undefined') module.exports = { initGame, tick, get G() { return G; }, get W() { return W; }, get S() { return S; } };
