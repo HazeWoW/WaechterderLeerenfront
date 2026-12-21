@@ -782,7 +782,8 @@ function showOffline(o) {
   let h = `<h3>Willkommen zurück, Wächter</h3><div class="mut" style="margin-bottom:6px">Du warst ${fmtT(o.sec)} fort. Die Front hat gehalten:</div><div class="grid2">`;
   h += statRow('Erfahrung', '+' + fmt(o.xp)) + (o.lvl1 > o.lvl0 ? statRow('Heldenstufe', `${o.lvl0} → ${o.lvl1}`) : '');
   for (const k in o.res) h += `<span style="color:${RES[k].c}">${RES[k].ic} ${RES[k].n}</span><span class="v">+${fmt(o.res[k])}</span>`;
-  h += statRow('Gegenstände gefunden', o.items) + statRow('davon in den Taschen', o.kept) + '</div>';
+  h += statRow('Gegenstände gefunden', o.items) + statRow('davon in den Taschen', o.kept) + statRow('automatisch zerlegt', o.salv || 0) + '</div>';
+  if (o.salvRes && Object.keys(o.salvRes).length) h += `<div class="mut" style="font-size:11px;margin-top:4px">Zerlegen brachte: ${Object.entries(o.salvRes).map(([k, v]) => `${RES[k].ic} ${fmt(v)}`).join('  ')}</div>`;
   h += `<div class="mut" style="font-size:11px;margin-top:6px">Offline: ${Math.round(cfg('offlineEffizienz') * 100)} % Effizienz, höchstens ${cfg('offlineMaxStunden')} Std. Die Welle bleibt gleich.</div><div class="acts"><button class="gb on" data-a="close">Weiter</button></div>`;
   openModal(h);
 }

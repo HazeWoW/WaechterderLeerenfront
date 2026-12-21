@@ -22,8 +22,13 @@ const STANDARD = {
   titanChance: 0.03,       // Chance je Welle (ab Welle 1)
   titanDauer: 60,          // Sekunden, die ein Titan bleibt
   offlineMaxStunden: 12,
+  offlineMaxItems: 30,      // höchstens so viele Gegenstände offline
   offlineEffizienz: 0.75,
   taschenPlaetze: 80,
+  essenzFaktor: 0.5,       // Anteil Schattenessenz aus Kills
+  sonneFaktor: 0.6,        // Anteil Sonnenfragmente von Champions & Helden
+  epSteigung: 1.06,        // zusätzliche EP-Steigung je Heldenstufe …
+  epAb: 20,                // … ab dieser Stufe
   dropNormal: 0.015, dropSchwer: 0.03, dropFliegend: 0.025,
   anzChampion: 1, anzHeld: 1, anzBoss: 2, anzUrtum: 3, anzTitan: 4,
   steinChampion: 0.2, steinHeld: 0.35, steinBoss: 0.5, steinUrtum: 0.8, steinTitan: 1,
@@ -72,6 +77,10 @@ const CFG_INFO = [
     ['heldAb', 'Gegnerische Helden ab Welle'], ['bossAlle', 'Boss alle X Wellen'], ['urtumAlle', 'Urtum alle X Wellen'],
     ['maxChampions', 'Max. Champions je Welle'], ['titanChance', 'Titan-Chance je Welle (0–1)'], ['titanDauer', 'Titan bleibt (Sekunden)'],
   ]],
+  ['Held & Ressourcen', [
+    ['epSteigung', 'Zusätzliche EP-Steigung je Stufe (Faktor)'], ['epAb', 'EP-Steigung ab Heldenstufe'],
+    ['essenzFaktor', 'Schattenessenz aus Kills (Anteil)'], ['sonneFaktor', 'Sonnenfragmente Champion/Held (Anteil)'],
+  ]],
   ['Tag & Nacht', [
     ['nachtStart', 'Nacht beginnt (Uhr)'], ['nachtEnde', 'Nacht endet (Uhr)'], ['nachtFaktor', 'Gegneranteil nachts (0–1)'],
   ]],
@@ -98,7 +107,7 @@ const CFG_INFO = [
     ['handelKurs', 'Kurs beim Schloss (0–1)'], ['handelLohn', 'Lohn (Anteil der Ware, 0–1)'], ['handelKap', 'Ladung ohne Ausbau'],
   ]],
   ['Offline', [
-    ['offlineMaxStunden', 'Offline max. Stunden'], ['offlineEffizienz', 'Offline-Effizienz (0–1)'],
+    ['offlineMaxStunden', 'Offline max. Stunden'], ['offlineMaxItems', 'Offline max. Gegenstände'], ['offlineEffizienz', 'Offline-Effizienz (0–1)'],
   ]],
 ];
 

@@ -1,7 +1,7 @@
 // =====================================================================
 //  Wächter der Leerenfront – Spiellogik
 // =====================================================================
-const VERSION = '1.1.1';
+const VERSION = '1.1.2';
 const SAVE_KEY = 'wdl_save_v1';
 const FW = 400, FH = 240, HERO_X = 40, HERO_Y = 182;
 
@@ -144,7 +144,8 @@ function addSkillXp(id, amt) {
   if (up) { calcStats(); dirty('skills', 'stats'); if (s.l % 5 === 0) addLog(`${SKILL_N[id]} erreicht Stufe ${s.l}`, 'skill'); }
   if (W && W.acc) W.acc.skill[id] = (W.acc.skill[id] || 0) + amt;
 }
-function heroNeed(l) { return Math.round(40 * Math.pow(1.15, l - 1) + 10 * l); }
+function heroNeed(l) { return Math.round(40 * Math.pow(1.15, l - 1) * Math.pow(cfg('epSteigung'), Math.max(0, l - cfg('epAb'))) + 10 * l); }
+function probRound(v) { const f = Math.floor(v); return f + (rand() < v - f ? 1 : 0); }
 function addHeroXp(amt) {
   G.hero.xp += amt;
   let up = false;
@@ -639,7 +640,12 @@ function killEnemy(e) {
   const xp = d.xp * Math.pow(waveFactor(), 0.75) * (1 + S.xp / 100) * (isNight() ? 1 : 1);
   addHeroXp(xp); W.acc.xp += xp;
   const rm = 1 + S.resPct / 100, gain = { splitter: rand() < 0.5 ? Math.round((1 + Math.floor(w / 8)) * rm) : 0 };
-  for (const k in ET_RES[e.type]) gain[k] = Math.round(ET_RES[e.type][k] * (1 + Math.floor(w / 20)) * rm);
+  for (const k in ET_RES[e.type]) {
+    let f = 1;
+    if (k === 'essenz') f = cfg('essenzFaktor');
+    if (k === 'sonne' && (e.type === 'champion' || e.type === 'held')) f = cfg('sonneFaktor');
+    gain[k] = probRound(ET_RES[e.type][k] * (1 + Math.floor(w / 20)) * rm * f);
+  }
   const dm = 1 + Math.floor(w / 10);
   if (rand() < 0.08) gain[rand() < 0.5 ? 'holz' : 'stein'] = Math.round(dm * rm);
   if (e.type === 'schwer' && rand() < 0.15) gain.erz = Math.round(dm * rm);
@@ -662,7 +668,7 @@ function dropLoot(e) {
   const lt = ET_LOOT[e.type], w = G.wave, C = cap1(e.type);
   let n = 0;
   if (['normal', 'schwer', 'fliegend'].includes(e.type)) { if (rand() < cfg('drop' + C) * (1 + S.luck / 100)) n = 1; }
-  else n = cfg('anz' + C);
+  else n = probRound(cfg('anz' + C));
   const types = Object.keys(TYP);
   for (let i = 0; i < n; i++) {
     const r = rollRarity(w, lt.rb, lt.min, e.type === 'titan' ? 1 : 0);
@@ -773,9 +779,10 @@ function applyOffline(sec) {
   const xp = R.xp * t; addHeroXp(xp); sum.xp = Math.round(xp);
   for (const k in R.res) { const v = Math.floor(R.res[k] * t); if (v > 0) { G.res[k] += v; sum.res[k] = v; } }
   for (const k in R.skill) { const v = R.skill[k] * t; if (v > 0) addSkillXp(k, v / (1 + S.skillXp / 100)); }
-  const n = Math.min(200, Math.floor(R.items * t)), types = Object.keys(TYP), before = G.bag.length;
+  const n = Math.min(cfg('offlineMaxItems'), Math.floor(R.items * t)), types = Object.keys(TYP), before = G.bag.length, resVor = Object.assign({}, G.res);
   for (let i = 0; i < n; i++) addToBag(makeItem(pick(types), G.wave, rollRarity(G.wave, 0.08, 0)));
-  sum.items = n; sum.kept = G.bag.length - before; sum.lvl1 = G.hero.lvl;
+  sum.items = n; sum.kept = G.bag.length - before; sum.lvl1 = G.hero.lvl; sum.salv = n - sum.kept; sum.salvRes = {};
+  for (const k in G.res) { const d = G.res[k] - resVor[k]; if (d > 0) sum.salvRes[k] = d; }
   addLog(`Während deiner Abwesenheit: +${sum.xp} EP, ${n} Gegenstände gefunden.`, 'sys');
   return sum;
 }
